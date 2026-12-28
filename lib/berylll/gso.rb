@@ -10,6 +10,8 @@ module Berylll
       end
       
       @basis = basis
+      @n = @basis.get_basis.row_count
+      @m = @basis.get_basis.column_count
       @mu = nil
       @bb = nil
     end
@@ -18,8 +20,6 @@ module Berylll
       @mu = Matrix.identity(@basis.rank).map(&:to_f)
       @b_star = @basis.get_basis.map(&:to_f)
       @bb = Vector.zero(@basis.rank).map(&:to_f)
-      @n = @basis.get_basis.row_count
-      @m = @basis.get_basis.column_count
 
       inv_bb = Vector.zero(@basis.rank).map(&:to_f)
 
@@ -59,6 +59,28 @@ module Berylll
         else
           inv_bb[i] = 0.0
         end
+      end
+    end
+    
+    def gso_update_swap(k)
+      unless 1 <= k and k < @n
+        raise ArgumentError, "index is out of range"
+      end
+
+      nu = @mu[k, k - 1]
+      bb = @bb[k] + nu * nu * @bb[k - 1]
+      @mu[k, k - 1] = nu * @bb[k - 1] / bb
+      @bb[k] *= @bb[k - 1] / bb
+      @bb[k - 1] = bb
+      
+      for j in 0..(k - 2) do
+        @mu[k - 1, j], @mu[k, j] = @mu[k, j], @mu[k - 1, j]
+      end
+
+      for i in (k + 1)..(@n - 1) do
+        t = @mu[i, k]
+        @mu[i, k] = @mu[i, k - 1] - nu * t
+        @mu[i, k - 1] = t + @mu[k, k - 1] * @mu[i, k]
       end
     end
 

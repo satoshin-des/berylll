@@ -116,6 +116,7 @@ module Berylll
 
       sum
     end
+    alias dot inner_product
     
     # Compute the squared-norm of the basis vector
     #
@@ -131,5 +132,6 @@ module Berylll
 
       sum
     end
+    alias sq_norm squared_norm
   end
 end

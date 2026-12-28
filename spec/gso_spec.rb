@@ -580,4 +580,407 @@ RSpec.describe Berylll::GSO do
       expect { described_class.new([[1, 0], [0, 1]]) }.to raise_error(StandardError)
     end
   end
+
+  describe "#gso_update_swap" do
+    # 設計に応じて 1 行で切り替えられるようラップ
+    # gso_update_swap(k) 内部で @basis.swap(k, k - 1) を呼ぶ設計なら basis.swap の行を削除してください
+    def perform_swap(basis, gso, k)
+      basis.swap(k, k - 1)
+      gso.gso_update_swap(k)
+    end
+
+    # 2 つの GSO インスタンスの B と mu が全要素で一致することを検証
+    def expect_same_gso(actual_gso, expected_gso, rank, rel_tol: 1e-10, abs_tol: 1e-12)
+      actual_bb = actual_gso.get_bb
+      expected_bb = expected_gso.get_bb
+      actual_mu = actual_gso.get_mu
+      expected_mu = expected_gso.get_mu
+
+      rank.times do |i|
+        expect_close(actual_bb[i], expected_bb[i], rel_tol: rel_tol, abs_tol: abs_tol)
+        rank.times do |j|
+          expect_close(
+            mu_at(actual_mu, i, j),
+            mu_at(expected_mu, i, j),
+            rel_tol: rel_tol,
+            abs_tol: abs_tol
+          )
+        end
+      end
+    end
+
+    context "厳密解による基本検証" do
+      it "2x2 基底で gso_update_swap(1) が厳密解と一致する" do
+        # 前: b0 = (3, 1), b1 = (2, 2) => B = [10, 8/5], mu_{1,0} = 4/5
+        # 後: b0 = (2, 2), b1 = (3, 1) => B = [8, 2],    mu_{1,0} = 1
+        basis = Berylll::Basis.new(Matrix[[3, 1], [2, 2]])
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_swap(basis, gso, 1)
+
+        bb = gso.get_bb
+        mu = gso.get_mu
+
+        aggregate_failures do
+          expect_close(bb[0], 8)
+          expect_close(bb[1], 2)
+          expect_close(mu_at(mu, 0, 0), 1)
+          expect_close(mu_at(mu, 0, 1), 0)
+          expect_close(mu_at(mu, 1, 0), 1)
+          expect_close(mu_at(mu, 1, 1), 1)
+        end
+      end
+
+      it "4x4 基底の中間位置 k = 2 で j < k-1 と i > k の更新を含む全要素が厳密解と一致する" do
+        lower = [
+          [1, 0, 0, 0],
+          [2, 1, 0, 0],
+          [-1, 3, 1, 0],
+          [4, -2, 5, 1]
+        ]
+        diag = [1, 2, 1, 3]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_swap(basis, gso, 2)
+
+        bb = gso.get_bb
+        mu = gso.get_mu
+
+        aggregate_failures do
+          expect_close(bb[0], 1)
+          expect_close(bb[1], 37)
+          expect_close(bb[2], Rational(4, 37))
+          expect_close(bb[3], 9)
+
+          # j < k - 1: mu_{1,0} と mu_{2,0} の入れ替え
+          expect_close(mu_at(mu, 1, 0), -1)
+          expect_close(mu_at(mu, 2, 0), 2)
+          # (k, k - 1)
+          expect_close(mu_at(mu, 2, 1), Rational(12, 37))
+          # i > k: mu_{3,1}, mu_{3,2} の更新 (mu_{3,0} は不変)
+          expect_close(mu_at(mu, 3, 0), 4)
+          expect_close(mu_at(mu, 3, 1), Rational(-19, 37))
+          expect_close(mu_at(mu, 3, 2), -17)
+        end
+        verify_gram_reconstruction(basis, bb, mu, 4)
+      end
+
+      it "mu_{k, k-1} == 0 のとき B と該当列が単純に交換される" do
+        lower = [
+          [1, 0, 0, 0],
+          [2, 1, 0, 0],
+          [-3, 0, 1, 0],
+          [1, 4, -5, 1]
+        ]
+        diag = [1, 2, 3, 1]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_swap(basis, gso, 2)
+
+        bb = gso.get_bb
+        mu = gso.get_mu
+
+        aggregate_failures do
+          expect_close(bb[0], 1)
+          expect_close(bb[1], 9)
+          expect_close(bb[2], 4)
+          expect_close(bb[3], 1)
+          expect_close(mu_at(mu, 1, 0), -3)
+          expect_close(mu_at(mu, 2, 0), 2)
+          expect_close(mu_at(mu, 2, 1), 0)
+          expect_close(mu_at(mu, 3, 0), 1)
+          expect_close(mu_at(mu, 3, 1), -5)
+          expect_close(mu_at(mu, 3, 2), 4)
+        end
+      end
+    end
+
+    context "境界インデックス・再計算との完全一致・不変条件" do
+      let(:mat5) do
+        Matrix[
+          [1, 2, -1, 0, 3],
+          [0, 1, 4, -2, 1],
+          [3, -1, 2, 5, 0],
+          [-2, 3, 1, 1, 4],
+          [2, 0, -3, 4, -1]
+        ]
+      end
+
+      it "すべての有効インデックス k = 1..n-1 (先頭・中間・末尾) で一から compute した結果と一致する" do
+        (1...mat5.row_count).each do |k|
+          basis = Berylll::Basis.new(mat5)
+          gso = described_class.new(basis)
+          gso.compute
+
+          perform_swap(basis, gso, k)
+
+          fresh_gso = described_class.new(basis)
+          fresh_gso.compute
+
+          expect_same_gso(gso, fresh_gso, mat5.row_count)
+          verify_gram_reconstruction(basis, gso.get_bb, gso.get_mu, mat5.row_count)
+        end
+      end
+
+      it "同じ k で 2 回連続適用すると元の B と mu に戻る (対合性)" do
+        basis = Berylll::Basis.new(mat5)
+        gso = described_class.new(basis)
+        gso.compute
+
+        orig_bb = gso.get_bb.dup
+        orig_mu = gso.get_mu.is_a?(Matrix) ? gso.get_mu.clone : gso.get_mu.map(&:dup)
+
+        perform_swap(basis, gso, 2)
+        perform_swap(basis, gso, 2)
+
+        mat5.row_count.times do |i|
+          expect_close(gso.get_bb[i], orig_bb[i])
+          mat5.row_count.times do |j|
+            expect_close(mu_at(gso.get_mu, i, j), mu_at(orig_mu, i, j))
+          end
+        end
+      end
+
+      it "無関係な領域 (B_j for j != k-1, k および mu_{i,j} for i < k-1 等) を変更しない" do
+        basis = Berylll::Basis.new(mat5)
+        gso = described_class.new(basis)
+        gso.compute
+
+        before_bb = gso.get_bb.dup
+        before_mu = gso.get_mu.is_a?(Matrix) ? gso.get_mu.clone : gso.get_mu.map(&:dup)
+
+        k = 3 # 影響を受けるのは index 2, 3 のみ
+        perform_swap(basis, gso, k)
+
+        after_bb = gso.get_bb
+        after_mu = gso.get_mu
+
+        [0, 1, 4].each { |i| expect(after_bb[i]).to eq(before_bb[i]) }
+        expect(mu_at(after_mu, 1, 0)).to eq(mu_at(before_mu, 1, 0))
+        expect(mu_at(after_mu, 4, 0)).to eq(mu_at(before_mu, 4, 0))
+        expect(mu_at(after_mu, 4, 1)).to eq(mu_at(before_mu, 4, 1))
+      end
+
+      it "連続 swap (末尾を先頭まで運ぶ deep_insertion 相当) でも一からの compute と一致する" do
+        basis = Berylll::Basis.new(mat5)
+        gso = described_class.new(basis)
+        gso.compute
+
+        (mat5.row_count - 1).downto(1) do |k|
+          perform_swap(basis, gso, k)
+        end
+
+        fresh_gso = described_class.new(basis)
+        fresh_gso.compute
+
+        expect_same_gso(gso, fresh_gso, mat5.row_count, rel_tol: 1e-9, abs_tol: 1e-9)
+      end
+
+      it "非正方 (ランク < 環境次元, 3x6) の基底でも正しく更新する" do
+        mat = Matrix[
+          [1, 0, 2, -1, 3, 0],
+          [2, 3, -1, 0, 1, 4],
+          [-1, 2, 4, 2, 0, -3]
+        ]
+        basis = Berylll::Basis.new(mat)
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_swap(basis, gso, 1)
+        perform_swap(basis, gso, 2)
+
+        fresh_gso = described_class.new(basis)
+        fresh_gso.compute
+
+        expect_same_gso(gso, fresh_gso, 3)
+        verify_gram_reconstruction(basis, gso.get_bb, gso.get_mu, 3)
+      end
+
+      it "高次元 (30x30) での複数回 swap が再計算結果と一致する" do
+        n = 30
+        lower = Array.new(n) do |i|
+          Array.new(n) do |j|
+            if i == j
+              1
+            elsif j < i
+              ((i * 5 + j * 3) % 5) - 2
+            else
+              0
+            end
+          end
+        end
+        diag = Array.new(n) { |i| (i.even? ? 1 : -1) * ((i % 7) + 1) }
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        [1, 15, 29, 14, 15, 2].each { |k| perform_swap(basis, gso, k) }
+
+        fresh_gso = described_class.new(basis)
+        fresh_gso.compute
+
+        expect_same_gso(gso, fresh_gso, n, rel_tol: 1e-8, abs_tol: 1e-8)
+      end
+    end
+
+    context "極端な値・数値型・ランダム連続 swap" do
+      it "mu_{k, k-1} が大きいケース (10^4) でも再計算結果と一致する" do
+        lower = [
+          [1, 0, 0],
+          [10**4, 1, 0],
+          [-10**4, 10**4, 1]
+        ]
+        diag = [1, 1, 1]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_swap(basis, gso, 2)
+
+        fresh_gso = described_class.new(basis)
+        fresh_gso.compute
+
+        expect_same_gso(gso, fresh_gso, 3, rel_tol: 1e-6, abs_tol: 1e-8)
+      end
+
+      it "Float で B_{k-1} * B_k が中間オーバーフローし得るスケール (1e100) でも破綻しない" do
+        # B_i は ~1e200 で Float に収まるが、B_{k-1} * B_k は ~1e400 になるため、
+        # (B_{k-1} * B_k) / B'_{k-1} の順で掛けると Infinity にオーバーフローする点を確認
+        s = 1e100
+        basis = Berylll::Basis.new(
+          Matrix[
+            [3.0 * s, 4.0 * s],
+            [0.0, 5.0 * s]
+          ]
+        )
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_swap(basis, gso, 1)
+
+        bb = gso.get_bb
+        mu = gso.get_mu
+
+        expect(bb[0]).to be_finite
+        expect(bb[1]).to be_finite
+        expect_close(bb[0], 25.0 * (s**2), rel_tol: 1e-12, abs_tol: 0.0)
+        expect_close(bb[1], 9.0 * (s**2), rel_tol: 1e-12, abs_tol: 0.0)
+        expect_close(mu_at(mu, 1, 0), 0.8, rel_tol: 1e-12, abs_tol: 1e-15)
+      end
+
+      it "Rational モードでは極端な mu (10^12) と連続 swap でも誤差ゼロで完全一致する" do
+        lower = [
+          [1, 0, 0, 0],
+          [10**12, 1, 0, 0],
+          [-10**12, 10**12, 1, 0],
+          [7, -10**12, 3, 1]
+        ]
+        diag = [1, 2, 3, 5]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis, type: Rational)
+        gso.compute
+
+        [2, 1, 3, 2].each { |k| perform_swap(basis, gso, k) }
+
+        fresh_gso = described_class.new(basis, type: Rational)
+        fresh_gso.compute
+
+        expect(gso.get_bb).to all(be_a(Rational))
+        expect(gso.get_bb).to eq(fresh_gso.get_bb)
+        expect(gso.get_mu).to eq(fresh_gso.get_mu)
+      end
+
+      it "BigDecimal モードでは Float 上限を超えるスケール (1e200) の swap でもオーバーフローしない" do
+        s = BigDecimal("1e200")
+        basis = Berylll::Basis.new(
+          Matrix[
+            [BigDecimal("3") * s, BigDecimal("4") * s, BigDecimal("0")],
+            [BigDecimal("0"), BigDecimal("5") * s, BigDecimal("0")],
+            [BigDecimal("1") * s, BigDecimal("2") * s, BigDecimal("2") * s]
+          ]
+        )
+        gso = described_class.new(basis, type: BigDecimal, precision: 50)
+        gso.compute
+
+        perform_swap(basis, gso, 1)
+        perform_swap(basis, gso, 2)
+
+        fresh_gso = described_class.new(basis, type: BigDecimal, precision: 50)
+        fresh_gso.compute
+
+        expect(gso.get_bb).to all(be_a(BigDecimal))
+        expect_same_gso(gso, fresh_gso, 3, rel_tol: 1e-30, abs_tol: 0)
+      end
+
+      it "固定シードのランダム基底に対してランダムな連続 swap 列が一からの compute と一致する" do
+        rng = Random.new(2026)
+
+        15.times do
+          rank = rng.rand(2..6)
+          dim = rng.rand(rank..10)
+          mat = random_full_rank_matrix(rng, rank, dim, bound: 15)
+          basis = Berylll::Basis.new(mat)
+
+          gso = described_class.new(basis)
+          gso.compute
+          vol_sq_initial = gso.get_bb.reduce(1, :*)
+
+          10.times do
+            k = rng.rand(1...rank)
+            perform_swap(basis, gso, k)
+          end
+
+          fresh_gso = described_class.new(basis)
+          fresh_gso.compute
+
+          expect_same_gso(gso, fresh_gso, rank, rel_tol: 1e-8, abs_tol: 1e-8)
+          expect_close(gso.get_bb.reduce(1, :*), vol_sq_initial, rel_tol: 1e-8, abs_tol: 1e-8)
+          verify_gram_reconstruction(basis, gso.get_bb, gso.get_mu, rank, rel_tol: 1e-8, abs_tol: 1e-8)
+        end
+      end
+    end
+
+    context "異常系 (設計方針に応じて例外型を調整)" do
+      let(:basis) { Berylll::Basis.new(Matrix[[1, 2, 0], [0, 1, 3], [2, 0, 1]]) }
+
+      it "範囲外インデックス (k = 0, k < 0, k >= n) で例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect { gso.gso_update_swap(0) }.to raise_error(StandardError)
+        expect { gso.gso_update_swap(-1) }.to raise_error(StandardError)
+        expect { gso.gso_update_swap(3) }.to raise_error(StandardError)
+        expect { gso.gso_update_swap(100) }.to raise_error(StandardError)
+      end
+
+      it "1x1 基底では有効な隣接 swap が存在せず例外を発生させる" do
+        small_basis = Berylll::Basis.new(Matrix[[7]])
+        gso = described_class.new(small_basis)
+        gso.compute
+
+        expect { gso.gso_update_swap(0) }.to raise_error(StandardError)
+        expect { gso.gso_update_swap(1) }.to raise_error(StandardError)
+      end
+
+      it "非整数インデックスで例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect { gso.gso_update_swap("1") }.to raise_error(StandardError)
+        expect { gso.gso_update_swap(nil) }.to raise_error(StandardError)
+        expect { gso.gso_update_swap(1.5) }.to raise_error(StandardError)
+      end
+
+      it "compute 実行前に呼ぶと例外を発生させる" do
+        gso = described_class.new(basis)
+
+        expect { gso.gso_update_swap(1) }.to raise_error(StandardError)
+      end
+    end
+  end
 end
