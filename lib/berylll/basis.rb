@@ -7,40 +7,40 @@ module Berylll
     include Enumerable
 
     def initialize(rows)
-      # Tests if the input data is empty or not
-      if rows.empty? or rows[0].empty?
-        raise ArgumentError, "pssed array is empty"
+      if rows == nil
+        raise TypeError, "Matrix or Array expected, got nil"
       end
 
-      # Tests if the row vectors in the input data are equal or not
-      unless rows.all? { |row| row.length == rows[0].length }
-        raise ArgumentError, "the dimension of passed array is not equal"
+      @rows = Matrix[*rows]
+
+      if @rows.column_count == 0 or @rows.row_count == 0
+        raise ArgumentError, "the input data is invalid"
+      end
+      
+      # Tests if the input vectors are linearly independent or not
+      if @rows.rank < @rows.row_count
+        raise ArgumentError, "the input vectors are linearly dependent #{Matrix[*rows]}"
       end
       
       # Tests if the data has non-numeric elements ot not
-      unless rows.all? { |row| row.all? { |val| val.is_a?(Numeric) } }
-        raise TypeError, "the data has non-numeric elements"
+      unless @rows.all?(Numeric)
+        raise TypeError, "Numeric matrix expected"
       end
       
       # Tests if the data has complex elements or not
-      if rows.any? { |row| row.any? { |val| val.is_a?(Complex) } }
-        raise TypeError, "the data has complex elements"
+      if @rows.any?(Complex)
+        raise TypeError, "Real matrix expected, got complex matrix"
       end
 
-      if Matrix[*rows].rank < rows.size
-        raise ArgumentError, "the input vectors are linearly dependent #{Matrix[*rows]}"
-      end
-
-      @rows = rows.map{ |row| row.dup.freeze }
-      @rank = @rows.size
+      @rank = @rows.rank
     end
 
     def [](idx)
-      @rows[idx]
+      @rows.row(idx)
     end
 
     def each(&block)
-      @rows.each(&block)
+      @rows.row_vectors.each(&block)
     end
     
     # Swaps two basis vectors
@@ -61,7 +61,7 @@ module Berylll
 
       return self if i == j
 
-      @rows[i], @rows[j] = @rows[j], @rows[i]
+      @rows[i, 0..-1], @rows[j, 0..-1] = @rows.row(j), @rows.row(i)
       
       self
     end
@@ -84,11 +84,11 @@ module Berylll
 
       return self if i == k
 
-      t = @rows[k]
+      t = @rows.row(k)
       k.downto(i + 1) do |j|
-        @rows[j] = @rows[j - 1]
+        @rows[j, 0..-1] = @rows.row(j - 1)
       end
-      @rows[i] = t
+      @rows[i, 0..-1] = t
 
       self
     end
@@ -104,7 +104,7 @@ module Berylll
     def inner_product(i, j)
       sum = 0
       
-      @rows[0].size.times { |k| sum += @rows[i][k] * @rows[j][k] }
+      @rows.column_count.times { |k| sum += @rows[i, k] * @rows[j, k] }
 
       sum
     end
@@ -119,7 +119,7 @@ module Berylll
     def squared_norm(i)
       sum = 0
 
-      @rows[0].size.times { |k| sum += @rows[i][k] * @rows[i][k] }
+      @rows.column_count.times { |k| sum += @rows[i, k] * @rows[i, k] }
 
       sum
     end
