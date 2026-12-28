@@ -33,15 +33,6 @@ module Berylll
       end
 
       @rank = @rows.rank
-
-      def mark_changed!
-        @version += 1
-        @listeners.each(&:call)
-      end
-
-      def on_change(&block)
-        @listeners << block
-      end
     end
 
     def [](idx)
