@@ -33,6 +33,15 @@ module Berylll
       end
 
       @rank = @rows.rank
+
+      def mark_changed!
+        @version += 1
+        @listeners.each(&:call)
+      end
+
+      def on_change(&block)
+        @listeners << block
+      end
     end
 
     def [](idx)
@@ -41,6 +50,14 @@ module Berylll
 
     def each(&block)
       @rows.row_vectors.each(&block)
+    end
+    
+    def get_basis
+      @rows
+    end
+
+    def rank
+      @rank
     end
     
     # Swaps two basis vectors
