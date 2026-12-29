@@ -99,6 +99,16 @@ module Berylll
       end
     end
     
+    # Updates GSO-informations with deep-insertion i k
+    #
+    # == Arguments
+    # [Integer] index
+    # [Integer] index
+    #
+    # == Exception
+    # [TypeError] Occurs if the values whose classes are not Integer passed
+    # [ArgumentError] Occurs if indices are out of range
+    # [StandardError] Occurs if i = k
     def gso_update_deep_insertion(i, k)
       unless i.is_a?(Integer)
         raise TypeError, "expected Integer, got #{i.class}"
