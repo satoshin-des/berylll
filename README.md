@@ -58,7 +58,7 @@ basis = Berylll.basis(rows)
 gso = Berylll.gso(basis)
 gso.compute
 
-lll = Berylll::LLL.new(basis, gso)
+lll = Berylll.lll(basis, gso, 0.99)
 lll.reduce
 
 puts basis.get_basis
