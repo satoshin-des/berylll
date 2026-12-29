@@ -27,7 +27,7 @@ Currently implemented:
 
 ## Installation
 
-This gem is not yet published on RubyGems.org. To use it from GitHub, add the under line to your application's `Gemfile`:
+This gem is not yet published on RubyGems.org. To use it from GitHub, add the below line to your application's `Gemfile`:
 
 ```Ruby
 gem "berylll", github: "satoshin-des/berylll"
