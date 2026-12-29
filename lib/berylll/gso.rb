@@ -141,6 +141,110 @@ module Berylll
     end
     alias gsa_slope slope
     alias sl slope
+    
+    # Enumerates the shortest vector in the lattice
+    #
+    # == Arguments
+    # [Integer] index
+    # [Integer] index
+    # [Float] parameter for enumeration
+    #
+    # == Returns
+    # true if has solution
+    # the coefficient vector of shortest vector
+    #
+    # == Exception
+    # [TypeError] Occurs if the values whose classes are not Integer passed as index, or the value whose class is not Float did as parameter
+    # [ArgumentError] Occurs if the parameter is invalid or indices are out of range
+    def enumerate(start_idx, end_idx, delta = 0.99)
+      unless start_idx.is_a?(Integer)
+        raise TypeError, "expected Integer, got #{start_idx.class}"
+      end
+
+      unless end_idx.is_a?(Integer)
+        raise TypeError, "expected Integer, got #{end_idx.class}"
+      end
+
+      unless delta.is_a?(Float)
+        raise TypeError, "expected Float, got #{delta.class}"
+      end
+      
+      if start_idx >= end_idx
+        raise ArgumentError, "Indices are invalid"
+      end
+
+      unless (0 <= start_idx && start_idx < @n) && (0 <= end_idx && end_idx <= @n)
+        raise ArgumentError, "Index is out of range"
+      end
+
+      if delta <= 0 || delta.nan? || delta.infinite?
+        raise ArgumentError, "parameter for enumeration is invalid"
+      end
+
+      radius = delta * @bb[start_idx]
+      has_solution = false
+      d = end_idx - start_idx + 1
+      r = Array.new(d + 1, 0.0)
+      res = Vector.zero(d)
+      v = Vector.zero(d)
+      v[0] = 1
+      width = Vector.zero(d)
+      center = Vector.zero(d).map(&:to_f)
+      rho = Vector.zero(d + 1).map(&:to_f)
+      sigma = Matrix.zero(d + 1, d).map(&:to_f)
+
+      for i in 0..(d - 1) do
+        r[i] = i
+      end
+      
+      k = 0
+      last_nonzero = 0
+      while true
+        tmp = v[k].to_f - center[k]
+        tmp *= tmp
+        rho[k] = rho[k + 1] + tmp * @bb[k + start_idx]
+        if rho[k] <= radius
+          if k == 0
+            has_solution = true
+            res = v.dup
+            if 0.99 * rho[0] < radius
+              radius = 0.99 * rho[0]
+            else
+              radius *= 0.99
+            end
+          else
+            k -= 1
+            if r[k + 1] > r[k]
+              r[k] = r[k + 1]
+            end
+            r[k].downto(k + 1) do |i|
+              sigma[i, k] = sigma[i + 1, k] + @mu[i + start_idx, k + start_idx] * v[i]
+            end
+            center[k] = -sigma[k + 1, k]
+            v[k] = center[k].round
+            width[k] = 1
+          end
+        else
+          k += 1
+          if k == d
+            return has_solution, res
+          else
+            r[k] = k
+            if k >= last_nonzero
+              last_nonzero = k
+              v[k] += 1
+            else
+              if v[k] > center[k]
+                v[k] -= width[k]
+              else
+                v[k] += width[k]
+              end
+              width[k] += 1
+            end
+          end
+        end
+      end
+    end
 
     # Gets squared norm of GSO-vectors
     def get_bb

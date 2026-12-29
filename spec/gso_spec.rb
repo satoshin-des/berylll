@@ -1255,4 +1255,498 @@ describe "#slope" do
       end
     end
   end
+
+  describe "#enumerate" do
+    # end_idx が閉区間 (start_idx..end_idx) の実装を想定しています。
+    # 半開区間 (start_idx...end_idx) の実装の場合は `last_idx` を `last_idx + 1` に変更してください。
+    def call_enumerate(gso, first_idx, last_idx, delta = :default)
+      result =
+        if delta == :default
+          gso.enumerate(first_idx, last_idx)
+        else
+          gso.enumerate(first_idx, last_idx, delta)
+        end
+
+      expect(result).to be_an(Array)
+      expect(result.size).to eq(2)
+      has_solution, v = result
+      expect(has_solution).to be(true).or be(false)
+      [has_solution, v]
+    end
+
+    # 係数ベクトル v (Vector または Array) から対象ブロック [first_idx..last_idx] の整数配列を取り出す
+    # - 長さがブロック長 (last_idx - first_idx + 1) の場合: そのまま返す
+    # - 長さが基底のランク n の場合: ブロック外がすべて 0 であることを検証した上でスライスを返す
+    def extract_block_coeffs(v, first_idx, last_idx, total_rank)
+      expect(v).to be_a(Vector).or be_an(Array)
+      arr = v.to_a
+      block_len = last_idx - first_idx + 1
+
+      if arr.size == block_len
+        arr
+      elsif arr.size == total_rank
+        (0...first_idx).each { |i| expect(arr[i]).to eq(0) }
+        ((last_idx + 1)...total_rank).each { |i| expect(arr[i]).to eq(0) }
+        arr[first_idx..last_idx]
+      else
+        arr
+      end
+    end
+
+    # 係数ベクトル coeffs = [v_0, ..., v_{d-1}] の射影二乗ノルム:
+    # || pi_{first_idx}(sum_{t=0}^{d-1} v_t * b_{first_idx + t}) ||^2
+    def projected_squared_norm(gso, coeffs, first_idx)
+      bb = gso.get_bb
+      mu = gso.get_mu
+      d = coeffs.size
+
+      (0...d).sum do |j|
+        coord = (j...d).sum do |i|
+          coeffs[i] * mu_at(mu, first_idx + i, first_idx + j)
+        end
+        (coord**2) * bb[first_idx + j]
+      end
+    end
+
+    def expect_valid_coeffs(coeffs, expected_len)
+      expect(coeffs.size).to eq(expected_len)
+      expect(coeffs).to all(be_a(Integer))
+      expect(coeffs.any? { |c| c != 0 }).to be(true)
+    end
+
+    def expect_same_up_to_sign(actual, expected)
+      negated = expected.map(&:-@)
+      expect([expected, negated]).to include(actual)
+    end
+
+    # 独立した全探索 (DFS) による射影部分格子上の最短非ゼロ二乗ノルムの参照実装
+    def brute_force_shortest_norm_sq(gso, first_idx, last_idx, bound_sq)
+      bb = gso.get_bb
+      mu = gso.get_mu
+      d = last_idx - first_idx + 1
+      v = Array.new(d, 0)
+      best = nil
+      eps = 1e-12
+
+      search = lambda do |k, partial_norm|
+        if k < 0
+          return if v.all?(&:zero?)
+
+          best = partial_norm if best.nil? || partial_norm < best
+          return
+        end
+
+        center = ((k + 1)...d).sum { |i| v[i] * mu_at(mu, first_idx + i, first_idx + k) }
+        current_bound = best ? [bound_sq, best].min : bound_sq
+        rem = current_bound - partial_norm
+        return if rem < -eps
+
+        rad = Math.sqrt([rem, 0.0].max / bb[first_idx + k].to_f)
+        low = (-center - rad).ceil
+        high = (-center + rad).floor
+
+        (low..high).each do |val|
+          v[k] = val
+          diff = val + center
+          new_norm = partial_norm + (diff**2) * bb[first_idx + k]
+          next if new_norm > current_bound + eps
+
+          search.call(k - 1, new_norm)
+        end
+        v[k] = 0
+      end
+
+      search.call(d - 1, 0.0)
+      best
+    end
+
+    context "厳密解のある基本ケース (全ブロック)" do
+      it "2x2 基底で一意な最短ベクトル (符号差を除く) を数え上げる" do
+        # M = [[3, 4], [1, 2]] (det = 2), 最短ベクトルは ±(1, 0) = ±(b0 - 2*b1), norm^2 = 1
+        basis = Berylll::Basis.new(Matrix[[3, 4], [1, 2]])
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, v = call_enumerate(gso, 0, 1)
+
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 0, 1, 2)
+        expect_valid_coeffs(coeffs, 2)
+        expect_same_up_to_sign(coeffs, [1, -2])
+        expect_close(projected_squared_norm(gso, coeffs, 0), 1)
+      end
+
+      it "非 LLL 簡約な 2x2 基底 (大きい係数が必要) でも最短ベクトルを復元する" do
+        # M = [[5, 9], [8, 15]], 最短ベクトルは ±(1, 0) = ±(5*b0 - 3*b1), norm^2 = 1
+        basis = Berylll::Basis.new(Matrix[[5, 9], [8, 15]])
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, v = call_enumerate(gso, 0, 1, 0.99)
+
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 0, 1, 2)
+        expect_valid_coeffs(coeffs, 2)
+        expect_same_up_to_sign(coeffs, [5, -3])
+        expect_close(projected_squared_norm(gso, coeffs, 0), 1)
+      end
+
+      it "3x3 の古典的基底 ([[1,1,1],[-1,0,2],[3,5,6]]) で最短ベクトル ±(0,1,0) を数え上げる" do
+        # 最短ベクトルは ±(-4*b0 - b1 + b2) = ±(0, 1, 0), norm^2 = 1 (B0 = 3)
+        basis = Berylll::Basis.new(
+          Matrix[
+            [1, 1, 1],
+            [-1, 0, 2],
+            [3, 5, 6]
+          ]
+        )
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, v = call_enumerate(gso, 0, 2)
+
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 0, 2, 3)
+        expect_valid_coeffs(coeffs, 3)
+        expect_same_up_to_sign(coeffs, [-4, -1, 1])
+        expect_close(projected_squared_norm(gso, coeffs, 0), 1)
+
+        # start_idx = 0 のときは実ベクトルの二乗ノルムとも一致する
+        vec = coeffs[0] * basis[0] + coeffs[1] * basis[1] + coeffs[2] * basis[2]
+        expect(vec.inner_product(vec)).to eq(1)
+      end
+
+      it "8x8 のサイズ簡約済み基底で全成分非ゼロの最短ベクトル (v_7 = ±2) を高速に数え上げる" do
+        # b_i = 4 e_i (i = 0..6, B_i = 16), b_7 = (2,2,2,2,2,2,2,1) (B_7 = 1, mu_{7,j} = 0.5)
+        # 一意な最短ベクトルは ±(-b_0 - ... - b_6 + 2*b_7) = ±(0,...,0,2), norm^2 = 4 < B_0 = 16
+        rows = Array.new(7) { |i| Array.new(8) { |j| i == j ? 4 : 0 } }
+        rows << [2, 2, 2, 2, 2, 2, 2, 1]
+        basis = Berylll::Basis.new(Matrix.rows(rows))
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, v = call_enumerate(gso, 0, 7, 0.99)
+
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 0, 7, 8)
+        expect_valid_coeffs(coeffs, 8)
+        expect_same_up_to_sign(coeffs, [-1, -1, -1, -1, -1, -1, -1, 2])
+        expect_close(projected_squared_norm(gso, coeffs, 0), 4)
+      end
+
+      it "非正方 (ランク < 環境次元, 3x6) の長方基底でも正しく数え上げる" do
+        # 各行の座標 0..2 と 3..5 に同じ古典的 3x3 基底を置いたもの (norm^2 は 2 倍 => 最短 norm^2 = 2)
+        mat = Matrix[
+          [1, 1, 1, 1, 1, 1],
+          [-1, 0, 2, -1, 0, 2],
+          [3, 5, 6, 3, 5, 6]
+        ]
+        basis = Berylll::Basis.new(mat)
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, v = call_enumerate(gso, 0, 2, 0.99)
+
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 0, 2, 3)
+        expect_valid_coeffs(coeffs, 3)
+        expect_same_up_to_sign(coeffs, [-4, -1, 1])
+        expect_close(projected_squared_norm(gso, coeffs, 0), 2)
+      end
+    end
+
+    context "射影部分格子 (start_idx > 0 / end_idx < n - 1)" do
+      # b_0 = (10, 0, 0, 0, 0) (B_0 = 100)
+      # pi_1(b_1..b_3) = 2 * [[1,1,1],[-1,0,2],[3,5,6]] (B_1 = 12, 最短射影 norm^2 = 4, 係数 ±[-4,-1,1])
+      # b_4 = (0, 0, 0, 0, 1) (B_4 = 1)
+      let(:block_matrix) do
+        Matrix[
+          [10, 0, 0, 0, 0],
+          [100, 2, 2, 2, 0],
+          [-200, -2, 0, 4, 0],
+          [300, 6, 10, 12, 0],
+          [0, 0, 0, 0, 1]
+        ]
+      end
+
+      it "中間ブロック [1, 3] で b_0 成分を射影除去し、範囲外の b_4 を含めずに最短ベクトルを求める" do
+        basis = Berylll::Basis.new(block_matrix)
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, v = call_enumerate(gso, 1, 3, 0.99)
+
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 1, 3, 5)
+        expect_valid_coeffs(coeffs, 3)
+        expect_same_up_to_sign(coeffs, [-4, -1, 1])
+        expect_close(projected_squared_norm(gso, coeffs, 1), 4)
+      end
+
+      it "先頭部分ブロック [0, 2] で範囲外の b_3, b_4 を使わずに最短ベクトルを求める" do
+        # <b_0, b_1, b_2> 内の最短ベクトルは ±(-10*b_0 + b_1) = ±(0, 2, 2, 2, 0), norm^2 = 12
+        basis = Berylll::Basis.new(block_matrix)
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, v = call_enumerate(gso, 0, 2, 0.99)
+
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 0, 2, 5)
+        expect_valid_coeffs(coeffs, 3)
+        expect_same_up_to_sign(coeffs, [-10, 1, 0])
+        expect_close(projected_squared_norm(gso, coeffs, 0), 12)
+      end
+
+      it "末尾部分ブロック [1, 4] では末尾の短いベクトル b_4 (norm^2 = 1) を見つける" do
+        basis = Berylll::Basis.new(block_matrix)
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, v = call_enumerate(gso, 1, 4, 0.99)
+
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 1, 4, 5)
+        expect_valid_coeffs(coeffs, 4)
+        expect_same_up_to_sign(coeffs, [0, 0, 0, 1])
+        expect_close(projected_squared_norm(gso, coeffs, 1), 1)
+      end
+    end
+
+    context "パラメータ delta (探索半径) の振る舞い" do
+      # b_0 = (5, 0) (B_0 = 25), b_1 = (1, 4) (最短 norm^2 = 17, 比率 17/25 = 0.68)
+      let(:threshold_basis) { Berylll::Basis.new(Matrix[[5, 0], [1, 4]]) }
+
+      it "delta * B_{start} より短いベクトルが存在するときは has_solution = true、存在しないときは false を返す" do
+        gso = described_class.new(threshold_basis)
+        gso.compute
+
+        # 0.70 * 25 = 17.5 > 17 => 検出される
+        has_sol_found, v_found = call_enumerate(gso, 0, 1, 0.70)
+        expect(has_sol_found).to be(true)
+        coeffs = extract_block_coeffs(v_found, 0, 1, 2)
+        expect_valid_coeffs(coeffs, 2)
+        expect_same_up_to_sign(coeffs, [0, 1])
+        expect_close(projected_squared_norm(gso, coeffs, 0), 17)
+
+        # 0.65 * 25 = 16.25 < 17 => より短いベクトルは存在しない
+        has_sol_none, _v_none = call_enumerate(gso, 0, 1, 0.65)
+        expect(has_sol_none).to be(false)
+      end
+
+      it "すでに b_{start}^* 自身が最短の直交基底では delta = 0.99 で has_solution = false を返す" do
+        basis = Berylll::Basis.new(Matrix.diagonal(1, 2, 3))
+        gso = described_class.new(basis)
+        gso.compute
+
+        has_solution, _v = call_enumerate(gso, 0, 2, 0.99)
+
+        expect(has_solution).to be(false)
+      end
+
+      it "delta を省略した 2 引数呼び出しが正常に動作する" do
+        gso = described_class.new(threshold_basis)
+        gso.compute
+
+        # デフォルト delta (0.99 や 1.0 等、> 0.68) で最短ベクトルが見つかる
+        has_solution, v = call_enumerate(gso, 0, 1)
+        expect(has_solution).to be(true)
+        coeffs = extract_block_coeffs(v, 0, 1, 2)
+        expect_valid_coeffs(coeffs, 2)
+        expect_same_up_to_sign(coeffs, [0, 1])
+      end
+    end
+
+    context "不変条件・状態整合性・ランダム全探索オラクル検証" do
+      it "enumerate 呼び出しは Basis や GSO の内部状態を変更せず冪等である" do
+        mat = Matrix[
+          [1, 1, 1],
+          [-1, 0, 2],
+          [3, 5, 6]
+        ]
+        basis = Berylll::Basis.new(mat)
+        gso = described_class.new(basis)
+        gso.compute
+
+        bb_before = gso.get_bb.dup
+        mu_before = gso.get_mu.is_a?(Matrix) ? gso.get_mu.clone : gso.get_mu.map(&:dup)
+
+        has1, v1 = call_enumerate(gso, 0, 2, 0.99)
+        has2, v2 = call_enumerate(gso, 0, 2, 0.99)
+
+        expect(has1).to be(true)
+        expect(has2).to be(true)
+        c1 = extract_block_coeffs(v1, 0, 2, 3)
+        c2 = extract_block_coeffs(v2, 0, 2, 3)
+        expect_same_up_to_sign(c2, c1)
+        expect(gso.get_bb).to eq(bb_before)
+        expect(gso.get_mu).to eq(mu_before)
+        expect(basis[0]).to eq(Vector[1, 1, 1])
+      end
+
+      it "基底全体を非ゼロ定数 c 倍しても has_solution と最短ベクトルの整数係数は不変である" do
+        mat = Matrix[
+          [1, 1, 1],
+          [-1, 0, 2],
+          [3, 5, 6]
+        ]
+        gso1 = described_class.new(Berylll::Basis.new(mat))
+        gso2 = described_class.new(Berylll::Basis.new(mat * -7))
+        gso1.compute
+        gso2.compute
+
+        has1, v1 = call_enumerate(gso1, 0, 2, 0.99)
+        has2, v2 = call_enumerate(gso2, 0, 2, 0.99)
+
+        expect(has1).to be(true)
+        expect(has2).to be(true)
+        c1 = extract_block_coeffs(v1, 0, 2, 3)
+        c2 = extract_block_coeffs(v2, 0, 2, 3)
+        expect_valid_coeffs(c1, 3)
+        expect_same_up_to_sign(c2, c1)
+      end
+
+      it "gso_update_swap 後の GSO に対しても一から compute した場合と同じ最短ノルムを返す" do
+        mat = Matrix[
+          [3, 5, 6],
+          [1, 1, 1],
+          [-1, 0, 2]
+        ]
+        basis = Berylll::Basis.new(mat)
+        gso = described_class.new(basis)
+        gso.compute
+
+        basis.swap(2, 1)
+        gso.gso_update_swap(2)
+
+        fresh = described_class.new(basis)
+        fresh.compute
+
+        has_upd, v_upd = call_enumerate(gso, 0, 2, 0.99)
+        has_fresh, v_fresh = call_enumerate(fresh, 0, 2, 0.99)
+
+        expect(has_upd).to eq(has_fresh)
+        expect(has_upd).to be(true)
+        c_upd = extract_block_coeffs(v_upd, 0, 2, 3)
+        c_fresh = extract_block_coeffs(v_fresh, 0, 2, 3)
+        expect_valid_coeffs(c_upd, 3)
+        expect_close(
+          projected_squared_norm(gso, c_upd, 0),
+          projected_squared_norm(fresh, c_fresh, 0)
+        )
+      end
+
+      it "Float 要素・Rational 要素の基底でも最短ベクトルを正しく数え上げる" do
+        # [[1.5, 2.0], [0.5, 1.0]] = 0.5 * [[3, 4], [1, 2]] => 係数 ±[1, -2], norm^2 = 0.25
+        basis_f = Berylll::Basis.new(Matrix[[1.5, 2.0], [0.5, 1.0]])
+        gso_f = described_class.new(basis_f)
+        gso_f.compute
+        has_f, vf = call_enumerate(gso_f, 0, 1, 0.99)
+
+        expect(has_f).to be(true)
+        cf = extract_block_coeffs(vf, 0, 1, 2)
+        expect_valid_coeffs(cf, 2)
+        expect_same_up_to_sign(cf, [1, -2])
+        expect_close(projected_squared_norm(gso_f, cf, 0), 0.25)
+
+        basis_r = Berylll::Basis.new(
+          Matrix[
+            [Rational(3, 2), Rational(2, 1)],
+            [Rational(1, 2), Rational(1, 1)]
+          ]
+        )
+        gso_r = described_class.new(basis_r)
+        gso_r.compute
+        has_r, vr = call_enumerate(gso_r, 0, 1, 0.99)
+
+        expect(has_r).to be(true)
+        cr = extract_block_coeffs(vr, 0, 1, 2)
+        expect_valid_coeffs(cr, 2)
+        expect_same_up_to_sign(cr, [1, -2])
+        expect_close(projected_squared_norm(gso_r, cr, 0), Rational(1, 4))
+      end
+
+      it "固定シードのランダム基底 (全ブロック・部分ブロック) で独立全探索オラクルと常に一致する" do
+        rng = Random.new(2026)
+
+        25.times do
+          rank = rng.rand(2..5)
+          dim = rng.rand(rank..8)
+          mat = random_full_rank_matrix(rng, rank, dim, bound: 10)
+          basis = Berylll::Basis.new(mat)
+          gso = described_class.new(basis)
+          gso.compute
+
+          first_idx = rng.rand(0...(rank - 1))
+          last_idx = rng.rand((first_idx + 1)...rank)
+          delta = [0.75, 0.99].sample(random: rng)
+          bound_sq = delta * gso.get_bb[first_idx]
+
+          has_solution, v = call_enumerate(gso, first_idx, last_idx, delta)
+
+          # 境界上の浮動小数点誤差による < / <= の差を避けるため厳密内側・外側で参照計算
+          best_strict = brute_force_shortest_norm_sq(gso, first_idx, last_idx, bound_sq * (1.0 - 1e-6))
+          best_loose = brute_force_shortest_norm_sq(gso, first_idx, last_idx, bound_sq * (1.0 + 1e-6))
+
+          if best_strict
+            expect(has_solution).to be(true)
+            coeffs = extract_block_coeffs(v, first_idx, last_idx, rank)
+            expect_valid_coeffs(coeffs, last_idx - first_idx + 1)
+            actual_norm = projected_squared_norm(gso, coeffs, first_idx)
+            expect_close(actual_norm, best_strict, rel_tol: 1e-7, abs_tol: 1e-8)
+          elsif best_loose.nil?
+            expect(has_solution).to be(false)
+          elsif has_solution
+            coeffs = extract_block_coeffs(v, first_idx, last_idx, rank)
+            expect_valid_coeffs(coeffs, last_idx - first_idx + 1)
+            expect(projected_squared_norm(gso, coeffs, first_idx)).to be <= bound_sq * (1.0 + 1e-6)
+          end
+        end
+      end
+    end
+
+    context "異常系・境界ケース (設計方針に応じて調整)" do
+      let(:basis) { Berylll::Basis.new(Matrix[[1, 1, 1], [-1, 0, 2], [3, 5, 6]]) }
+
+      it "compute 実行前に呼ぶと例外を発生させる" do
+        gso = described_class.new(basis)
+
+        expect { gso.enumerate(0, 2) }.to raise_error(StandardError)
+      end
+
+      it "範囲外・逆転インデックスで例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect { gso.enumerate(-1, 2) }.to raise_error(StandardError)
+        expect { gso.enumerate(0, 3) }.to raise_error(StandardError)
+        expect { gso.enumerate(0, -1) }.to raise_error(StandardError)
+        expect { gso.enumerate(2, 1) }.to raise_error(StandardError)
+        expect { gso.enumerate(3, 4) }.to raise_error(StandardError)
+      end
+
+      it "非整数インデックスで例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect { gso.enumerate("0", 2) }.to raise_error(StandardError)
+        expect { gso.enumerate(0, "2") }.to raise_error(StandardError)
+        expect { gso.enumerate(nil, 2) }.to raise_error(StandardError)
+        expect { gso.enumerate(0, nil) }.to raise_error(StandardError)
+        expect { gso.enumerate(0.5, 2) }.to raise_error(StandardError)
+        expect { gso.enumerate(0, 1.5) }.to raise_error(StandardError)
+      end
+
+      it "不正な delta (0 以下, NaN, Infinity, 数値以外) で例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        # 補足: delta > 1.0 や delta <= 0.25 も禁止する設計なら配列に追加してください
+        [0, 0.0, -0.5, Float::INFINITY, Float::NAN, "0.99", nil].each do |bad_delta|
+          expect { gso.enumerate(0, 2, bad_delta) }.to raise_error(StandardError),
+            "expected error for delta=#{bad_delta.inspect}"
+        end
+      end
+    end
+  end
 end
