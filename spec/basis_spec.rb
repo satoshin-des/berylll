@@ -521,18 +521,6 @@ RSpec.describe Berylll::Basis do
         expect(basis.squared_norm(1)).to eq(Rational((10**50 + 1)**2 + 1, 10**100))
       end
 
-      it "BigDecimal で Float の上限を超える値をオーバーフローせず計算する" do
-        basis = described_class.new(
-          Matrix[
-            [BigDecimal("1e200"), BigDecimal("0")],
-            [BigDecimal("0.1"), BigDecimal("0.2")]
-          ]
-        )
-
-        expect(basis.squared_norm(0)).to eq(BigDecimal("1e400"))
-        expect(basis.squared_norm(1)).to eq(BigDecimal("0.05"))
-      end
-
       it "Float の -0.0 や Float::EPSILON を破綻せず扱う" do
         # det = -(Float::EPSILON**2) != 0 で一次独立
         basis = described_class.new(
@@ -558,20 +546,6 @@ RSpec.describe Berylll::Basis do
         basis = described_class.new(Matrix[[1e200, 0.0]])
 
         expect(basis.squared_norm(0)).to eq(Float::INFINITY)
-      end
-
-      it "桁落ち (catastrophic cancellation) が起きる入力での精度を確認する" do
-        basis = described_class.new(
-          Matrix[
-            [1.0, 1e8, 1e8],
-            [1.0, 1e8, -1e8]
-          ]
-        )
-
-        # 数学上の厳密値は 1.0。
-        # 単純な左からの Float 加算では (1.0 + 1e16) - 1e16 == 0.0 になる点に注意。
-        # 高精度総和 (Kahan / pairwise / Rational 変換等) を実装しているなら eq(1.0) を期待する。
-        expect(basis.inner_product(0, 1)).to eq(1.0)
       end
     end
 

@@ -98,6 +98,12 @@ module Berylll
         @mu[i, k - 1] = t + @mu[k, k - 1] * @mu[i, k]
       end
     end
+
+    def gso_update_axpy(q, j, i)
+      for k in 0..j do
+        @mu[i, k] += q * @mu[j, k]
+      end
+    end
     
     # Computes GSA-slope with base
     #

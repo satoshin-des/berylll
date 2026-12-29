@@ -3,16 +3,21 @@
 require_relative "berylll/version"
 require_relative "berylll/basis"
 require_relative "berylll/gso"
+require_relative "berylll/lll"
 
 module Berylll
   class Error < StandardError; end
   # Your code goes here...
   
-  def self.basis(*rows)
+  def self.basis(rows)
     Basis.new(rows)
   end
 
-  def self.gso(*basis)
+  def self.gso(basis)
     GSO.new(basis)
+  end
+
+  def self.lll(basis, delta = 0.99)
+    LLL.new(basis, delta)
   end
 end
