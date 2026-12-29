@@ -73,6 +73,34 @@ module Berylll
       
       self
     end
+    
+    # Applies that b[i] <- b[i] - q * b[j]
+    #
+    # == Arguments
+    # [Numeric] coefficiet
+    # [Integer] index
+    # [Integer] index
+    #
+    # == Exception
+    # [ArgumentError] Occurs if index is out of range or two indices are same
+    # [TypeError] Occurs if the values whose classes are not Integer passed
+    def axpy(q, j, i)
+      unless (0 <= i && i < @rank) && (0 <= j && j < @rank)
+        raise ArgumentError, "index is out of range"
+      end
+      
+      if i == j
+        raise ArgumentError, "indices i and j must not be same"
+      end
+
+      unless q.is_a?(Integer) && i.is_a?(Integer) && j.is_a?(Integer)
+        raise TypeError, "Integer expected, got #{q.class}"
+      end
+      
+      for k in 0..(@rows.column_count - 1) do
+        @rows[i, k] += q * @rows[j, k]
+      end
+    end
 
     # Applies deep-insertion
     #

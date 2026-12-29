@@ -631,4 +631,244 @@ RSpec.describe Berylll::Basis do
       end
     end
   end
+
+  describe "#axpy" do
+    let(:base_matrix) do
+      Matrix[
+        [1, 2, -1],
+        [3, -1, 4],
+        [-2, 5, 1]
+      ]
+    end
+
+    context "正常系: 基本動作・引数順序・境界インデックス" do
+      it "正の整数 q で b[i] <- b[i] + q * b[j] を実行し、他の行を変更しない" do
+        basis = described_class.new(base_matrix)
+
+        # b[2] <- b[2] + 3 * b[0] = (-2, 5, 1) + 3*(1, 2, -1) = (1, 11, -2)
+        basis.axpy(3, 0, 2)
+
+        aggregate_failures do
+          expect(basis[0]).to eq(Vector[1, 2, -1])
+          expect(basis[1]).to eq(Vector[3, -1, 4])
+          expect(basis[2]).to eq(Vector[1, 11, -2])
+        end
+      end
+
+      it "負の整数 q で減算 (サイズ簡約相当) を正しく実行する" do
+        basis = described_class.new(base_matrix)
+
+        # b[1] <- b[1] + (-2) * b[0] = (3, -1, 4) - 2*(1, 2, -1) = (1, -5, 6)
+        basis.axpy(-2, 0, 1)
+
+        aggregate_failures do
+          expect(basis[0]).to eq(Vector[1, 2, -1])
+          expect(basis[1]).to eq(Vector[1, -5, 6])
+          expect(basis[2]).to eq(Vector[-2, 5, 1])
+        end
+      end
+
+      it "i < j (後ろの行を前の行に加算) でも正しく動作する" do
+        basis = described_class.new(base_matrix)
+
+        # b[0] <- b[0] + 2 * b[2] = (1, 2, -1) + 2*(-2, 5, 1) = (-3, 12, 1)
+        basis.axpy(2, 2, 0)
+
+        aggregate_failures do
+          expect(basis[0]).to eq(Vector[-3, 12, 1])
+          expect(basis[1]).to eq(Vector[3, -1, 4])
+          expect(basis[2]).to eq(Vector[-2, 5, 1])
+        end
+      end
+
+      it "j と i を逆にした呼び出しで異なる行が更新される (引数順序の検証)" do
+        basis_a = described_class.new(Matrix[[1, 0], [0, 1]])
+        basis_b = described_class.new(Matrix[[1, 0], [0, 1]])
+
+        basis_a.axpy(5, 0, 1) # b[1] <- b[1] + 5 * b[0] = (5, 1)
+        basis_b.axpy(5, 1, 0) # b[0] <- b[0] + 5 * b[1] = (1, 5)
+
+        expect(basis_a[0]).to eq(Vector[1, 0])
+        expect(basis_a[1]).to eq(Vector[5, 1])
+        expect(basis_b[0]).to eq(Vector[1, 5])
+        expect(basis_b[1]).to eq(Vector[0, 1])
+      end
+
+      it "q = 0 のときは基底が一切変化しない" do
+        basis = described_class.new(base_matrix)
+
+        basis.axpy(0, 0, 2)
+
+        expect(basis[0]).to eq(Vector[1, 2, -1])
+        expect(basis[1]).to eq(Vector[3, -1, 4])
+        expect(basis[2]).to eq(Vector[-2, 5, 1])
+      end
+
+      it "非正方 (ランク < 環境次元, 3x5) の長方基底で正しく動作する" do
+        mat = Matrix[
+          [1, 0, 2, -1, 3],
+          [0, 2, -1, 4, 1],
+          [2, -3, 1, 0, -2]
+        ]
+        basis = described_class.new(mat)
+
+        # b[2] <- b[2] + (-4) * b[1]
+        basis.axpy(-4, 1, 2)
+
+        expect(basis[0]).to eq(Vector[1, 0, 2, -1, 3])
+        expect(basis[1]).to eq(Vector[0, 2, -1, 4, 1])
+        expect(basis[2]).to eq(Vector[2, -11, 5, -16, -6])
+      end
+
+      it "Float / Rational 要素を持つ基底でも整数 q で正しく動作する" do
+        basis_f = described_class.new(Matrix[[1.5, -0.5], [0.25, 2.0]])
+        basis_f.axpy(2, 0, 1)
+        expect(basis_f[1][0]).to be_within(1e-12).of(3.25)
+        expect(basis_f[1][1]).to be_within(1e-12).of(1.0)
+
+        basis_r = described_class.new(Matrix[[Rational(1, 2), Rational(1, 3)], [Rational(1, 5), Rational(1, 7)]])
+        basis_r.axpy(-3, 0, 1)
+        expect(basis_r[1]).to eq(Vector[Rational(-13, 10), Rational(-6, 7)])
+      end
+
+      it "高次元 (30x30) の基底で対象行のみを正確に更新する" do
+        n = 30
+        mat = Matrix.identity(n)
+        basis = described_class.new(mat)
+
+        basis.axpy(-7, 29, 0)
+        basis.axpy(11, 0, 15)
+
+        expected_0 = Array.new(n, 0)
+        expected_0[0] = 1
+        expected_0[29] = -7
+
+        expected_15 = Array.new(n, 0)
+        expected_15[0] = 11
+        expected_15[15] = 1
+        expected_15[29] = -77
+
+        expect(basis[0]).to eq(Vector.elements(expected_0))
+        expect(basis[15]).to eq(Vector.elements(expected_15))
+        expect(basis[29]).to eq(mat.row(29))
+        expect(basis[1]).to eq(mat.row(1))
+      end
+    end
+
+    context "数学的不変条件・他メソッドとの整合性・ランダム検証" do
+      it "逆操作 axpy(-q, j, i) で元の基底に完全に戻る (可逆性)" do
+        basis = described_class.new(base_matrix)
+
+        basis.axpy(7, 1, 2)
+        basis.axpy(-7, 1, 2)
+
+        3.times { |r| expect(basis[r]).to eq(base_matrix.row(r)) }
+      end
+
+      it "同じ (j, i) への連続適用は q の和の 1 回適用と一致する (加法性)" do
+        basis_seq = described_class.new(base_matrix)
+        basis_one = described_class.new(base_matrix)
+
+        basis_seq.axpy(4, 0, 2)
+        basis_seq.axpy(-9, 0, 2)
+        basis_one.axpy(-5, 0, 2)
+
+        3.times { |r| expect(basis_seq[r]).to eq(basis_one[r]) }
+      end
+
+      it "更新後の inner_product と squared_norm が数学的等式と一致する" do
+        basis = described_class.new(base_matrix)
+        q = -3
+        j = 0
+        i = 2
+
+        norm_i_before = basis.squared_norm(i)
+        norm_j_before = basis.squared_norm(j)
+        dot_ij_before = basis.inner_product(i, j)
+        dot_i1_before = basis.inner_product(i, 1)
+        dot_j1_before = basis.inner_product(j, 1)
+
+        basis.axpy(q, j, i)
+
+        # ||b_i + q b_j||^2 = ||b_i||^2 + 2q<b_i, b_j> + q^2 ||b_j||^2
+        expected_norm_i = norm_i_before + 2 * q * dot_ij_before + (q**2) * norm_j_before
+        # <b_i + q b_j, b_1> = <b_i, b_1> + q<b_j, b_1>
+        expected_dot_i1 = dot_i1_before + q * dot_j1_before
+
+        expect(basis.squared_norm(i)).to eq(expected_norm_i)
+        expect(basis.inner_product(i, 1)).to eq(expected_dot_i1)
+        expect(basis.squared_norm(j)).to eq(norm_j_before)
+      end
+
+      it "固定シードのランダム連続 axpy で行列式 (格子体積) が常に保存される" do
+        rng = Random.new(2026)
+        basis = described_class.new(base_matrix)
+        det_initial = base_matrix.determinant
+
+        30.times do
+          j = rng.rand(0...3)
+          i = (j + rng.rand(1..2)) % 3
+          q = rng.rand(-5..5)
+          basis.axpy(q, j, i)
+        end
+
+        current_matrix = Matrix.rows((0...3).map { |r| basis[r].to_a })
+        expect(current_matrix.determinant).to eq(det_initial)
+      end
+
+      it "axpy 実行前に [] で取得していたベクトルには影響しない (カプセル化)" do
+        basis = described_class.new(base_matrix)
+        snapshot = basis[2]
+
+        basis.axpy(5, 0, 2)
+
+        expect(snapshot).to eq(Vector[-2, 5, 1])
+        expect(basis[2]).to eq(Vector[3, 15, -4])
+      end
+    end
+
+    context "異常系・エッジケース (設計方針に応じて調整)" do
+      let(:basis) { described_class.new(base_matrix) }
+
+      it "i == j のとき例外を発生させる (格子基底の一次独立性・体積保護)" do
+        # 補足: i == j を許可する設計であっても、q = -1 は零ベクトルを生むため禁止が必要です
+        expect { basis.axpy(1, 1, 1) }.to raise_error(StandardError)
+        expect { basis.axpy(-1, 0, 0) }.to raise_error(StandardError)
+      end
+
+      it "1x1 基底では異なる 2 行が存在しないため例外を発生させる" do
+        small_basis = described_class.new(Matrix[[5]])
+        expect { small_basis.axpy(1, 0, 0) }.to raise_error(StandardError)
+      end
+
+      it "範囲外インデックス (負値・n 以上) で例外を発生させる" do
+        expect { basis.axpy(1, -1, 0) }.to raise_error(StandardError)
+        expect { basis.axpy(1, 0, -1) }.to raise_error(StandardError)
+        expect { basis.axpy(1, 3, 0) }.to raise_error(StandardError)
+        expect { basis.axpy(1, 0, 3) }.to raise_error(StandardError)
+        expect { basis.axpy(1, 10, 0) }.to raise_error(StandardError)
+      end
+
+      it "非整数インデックス (String, nil, Float) で例外を発生させる" do
+        expect { basis.axpy(1, "0", 1) }.to raise_error(StandardError)
+        expect { basis.axpy(1, 0, "1") }.to raise_error(StandardError)
+        expect { basis.axpy(1, nil, 1) }.to raise_error(StandardError)
+        expect { basis.axpy(1, 0, nil) }.to raise_error(StandardError)
+        expect { basis.axpy(1, 0.5, 1) }.to raise_error(StandardError)
+        expect { basis.axpy(1, 0, 1.5) }.to raise_error(StandardError)
+      end
+
+      it "数値以外の q (String, nil) で例外を発生させる" do
+        expect { basis.axpy("2", 0, 1) }.to raise_error(StandardError)
+        expect { basis.axpy(nil, 0, 1) }.to raise_error(StandardError)
+      end
+
+      it "非整数の q (Float, Rational) を禁止する設計の場合に例外を発生させる" do
+        # 補足: q に任意の Numeric (Float / Rational) を許可する設計なら、
+        # このテストを削除して正常系 (例: axpy(0.5, 0, 1)) に置き換えてください
+        expect { basis.axpy(0.5, 0, 1) }.to raise_error(StandardError)
+        expect { basis.axpy(Rational(1, 2), 0, 1) }.to raise_error(StandardError)
+      end
+    end
+  end
 end
