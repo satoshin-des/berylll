@@ -13,7 +13,7 @@ module Berylll
     # [TypeError] Occurs if the value whose class is not Basis passed
     def initialize(basis)
       unless basis.is_a?(Basis)
-        raise TypeError, "expected Basis, got #{basis}"
+        raise TypeError, "expected Basis, got #{basis.class}"
       end
       
       @basis = basis
@@ -99,6 +99,30 @@ module Berylll
       end
     end
     
+    def slope(bas = Math.E)
+      unless bas.is_a?(Numeric)
+        raise TypeError, "Numeric expected, got #{bas.class}"
+      end
+
+      if bas <= 0 || bas == 1 || bas.infinite? || (bas.is_a?(Float) && bas.nan?)
+        raise ArgumentError, "Augument does not satisfy the condition of base of logarithm"
+      end
+
+      if @n == 1
+        raise ArgumentError, "GSA-slope of 1-dimensional lattice is not defined"
+      end
+
+      s = 0.0
+      t = 0.0
+
+      for i in 0..(@n - 1) do
+        s += (i + 1) * Math.log(@bb[i], bas)
+        t += Math.log(@bb[i], bas)
+      end
+
+      12.0 * (s - 0.5 * (@n + 1.0) * t) /(@n * (@n * @n - 1))
+    end
+
     # Gets squared norm of GSO-vectors
     def get_bb
       @bb&.dup

@@ -19,7 +19,7 @@ module Berylll
       
       # Tests if the input vectors are linearly independent or not
       if @rows.rank < @rows.row_count
-        raise ArgumentError, "the input vectors are linearly dependent #{Matrix[*rows]}"
+        raise ArgumentError, "the input vectors are linearly dependent"
       end
       
       # Tests if the data has non-numeric elements ot not

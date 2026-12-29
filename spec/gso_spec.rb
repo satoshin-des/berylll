@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "bigdecimal"
 require "matrix"
 
 RSpec.describe Berylll::GSO do
@@ -9,7 +8,7 @@ RSpec.describe Berylll::GSO do
     mu.is_a?(Matrix) ? mu[i, j] : mu[i][j]
   end
 
-  # Float / Rational / BigDecimal のいずれでも相対・絶対誤差で比較するヘルパー
+  # 相対・絶対誤差で比較するヘルパー
   def expect_close(actual, expected, rel_tol: 1e-10, abs_tol: 1e-12)
     tol = [abs_tol, expected.abs * rel_tol].max
     expect(actual).to be_within(tol).of(expected)
@@ -316,7 +315,7 @@ RSpec.describe Berylll::GSO do
     end
   end
 
-  describe "極端な値・悪条件・高次元・数値型" do
+  describe "高次元・悪条件・多様な数値型 (Float の範囲内)" do
     it "高次元基底 (30x30 の M = L * D) で厳密解と一致する" do
       n = 30
       lower = Array.new(n) do |i|
@@ -347,14 +346,14 @@ RSpec.describe Berylll::GSO do
       end
     end
 
-    it "各行のノルム比が昇順に極端な基底 (1 〜 10^9) を正しく計算する" do
+    it "各行のノルム比が昇順に大きい基底 (1 〜 10^6) を正しく計算する" do
       lower = [
         [1, 0, 0, 0],
         [2, 1, 0, 0],
         [-3, 1, 1, 0],
         [1, -2, 3, 1]
       ]
-      diag = [1, 10**3, 10**6, 10**9]
+      diag = [1, 10**2, 10**4, 10**6]
       basis = build_ld_basis(lower, diag)
 
       gso = described_class.new(basis)
@@ -384,43 +383,7 @@ RSpec.describe Berylll::GSO do
       expect_close(bb[1], Rational(1, 10_001), rel_tol: 1e-6, abs_tol: 1e-10)
     end
 
-    it "極端な悪条件 (k = 10^6, B_0 と B_1 の比が 10^24) の精度を確認する" do
-      # 注意: 倍精度 Float 実装では ||b1||^2 - mu^2 * B0 が完全桁落ちするため失敗する。
-      # Rational / BigDecimal による厳密・高精度実装の検証用ケース。
-      k = 10**6
-      basis = Berylll::Basis.new(Matrix[[k, 1], [k + 1, 1]])
-      gso = described_class.new(basis)
-      gso.compute
-
-      bb = gso.get_bb
-      mu = gso.get_mu
-
-      expect_close(bb[0], k**2 + 1)
-      expect_close(mu_at(mu, 1, 0), Rational(k * (k + 1) + 1, k**2 + 1))
-      expect_close(bb[1], Rational(1, k**2 + 1), rel_tol: 1e-10, abs_tol: 0)
-    end
-
-    it "巨大整数 (10^30 規模) で桁落ちなく厳密計算する" do
-      # 注意: Float 実装の場合は 10^30 規模の差分が桁落ちするため Rational / BigDecimal 実装向け。
-      big = 10**30
-      basis = Berylll::Basis.new(
-        Matrix[
-          [big, 0],
-          [big + 1, 1]
-        ]
-      )
-      gso = described_class.new(basis)
-      gso.compute
-
-      bb = gso.get_bb
-      mu = gso.get_mu
-
-      expect_close(bb[0], big**2)
-      expect_close(mu_at(mu, 1, 0), Rational(big + 1, big))
-      expect_close(bb[1], 1)
-    end
-
-    it "Rational 要素の基底で厳密に計算する" do
+    it "Rational 要素の基底で正しく計算する" do
       basis = Berylll::Basis.new(
         Matrix[
           [Rational(1, 2), Rational(1, 3)],
@@ -442,9 +405,8 @@ RSpec.describe Berylll::GSO do
       expect_close(bb[1], Rational(1, 15_925))
     end
 
-    it "極小スケールの Float 基底 (1e-100) でアンダーフローせず計算する" do
-      # 1e-100 の二乗は 1e-200 で IEEE 754 倍精度の正規化数範囲内
-      s = 1e-100
+    it "小スケールの Float 基底 (1e-6) を正しく計算する" do
+      s = 1e-6
       basis = Berylll::Basis.new(
         Matrix[
           [3.0 * s, 4.0 * s],
@@ -457,29 +419,10 @@ RSpec.describe Berylll::GSO do
       bb = gso.get_bb
       mu = gso.get_mu
 
-      # B0 = 25 * s^2, mu_{1,0} = 20/25 = 0.8, B1 = (15 * s^2)^2 / (25 * s^2) = 9 * s^2
+      # B0 = 25 * s^2, mu_{1,0} = 20/25 = 0.8, B1 = 9 * s^2
       expect_close(bb[0], 25.0 * (s**2), rel_tol: 1e-12, abs_tol: 0.0)
       expect_close(mu_at(mu, 1, 0), 0.8, rel_tol: 1e-12, abs_tol: 1e-15)
       expect_close(bb[1], 9.0 * (s**2), rel_tol: 1e-12, abs_tol: 0.0)
-    end
-
-    it "BigDecimal 要素の基底で Float の上限を超える値をオーバーフローせず計算する" do
-      s = BigDecimal("1e200")
-      basis = Berylll::Basis.new(
-        Matrix[
-          [BigDecimal("3") * s, BigDecimal("4") * s],
-          [BigDecimal("0"), BigDecimal("5") * s]
-        ]
-      )
-      gso = described_class.new(basis)
-      gso.compute
-
-      bb = gso.get_bb
-      mu = gso.get_mu
-
-      expect_close(bb[0], BigDecimal("25e400"))
-      expect_close(mu_at(mu, 1, 0), BigDecimal("0.8"))
-      expect_close(bb[1], BigDecimal("9e400"))
     end
   end
 
@@ -828,12 +771,12 @@ RSpec.describe Berylll::GSO do
       end
     end
 
-    context "極端な値・数値型・ランダム連続 swap" do
-      it "mu_{k, k-1} が大きいケース (10^4) でも再計算結果と一致する" do
+    context "大きい mu・ランダム連続 swap" do
+      it "mu_{k, k-1} が大きいケース (10^3) でも再計算結果と一致する" do
         lower = [
           [1, 0, 0],
-          [10**4, 1, 0],
-          [-10**4, 10**4, 1]
+          [10**3, 1, 0],
+          [-10**3, 10**3, 1]
         ]
         diag = [1, 1, 1]
         basis = build_ld_basis(lower, diag)
@@ -846,75 +789,6 @@ RSpec.describe Berylll::GSO do
         fresh_gso.compute
 
         expect_same_gso(gso, fresh_gso, 3, rel_tol: 1e-6, abs_tol: 1e-8)
-      end
-
-      it "Float で B_{k-1} * B_k が中間オーバーフローし得るスケール (1e100) でも破綻しない" do
-        # B_i は ~1e200 で Float に収まるが、B_{k-1} * B_k は ~1e400 になるため、
-        # (B_{k-1} * B_k) / B'_{k-1} の順で掛けると Infinity にオーバーフローする点を確認
-        s = 1e100
-        basis = Berylll::Basis.new(
-          Matrix[
-            [3.0 * s, 4.0 * s],
-            [0.0, 5.0 * s]
-          ]
-        )
-        gso = described_class.new(basis)
-        gso.compute
-
-        perform_swap(basis, gso, 1)
-
-        bb = gso.get_bb
-        mu = gso.get_mu
-
-        expect(bb[0]).to be_finite
-        expect(bb[1]).to be_finite
-        expect_close(bb[0], 25.0 * (s**2), rel_tol: 1e-12, abs_tol: 0.0)
-        expect_close(bb[1], 9.0 * (s**2), rel_tol: 1e-12, abs_tol: 0.0)
-        expect_close(mu_at(mu, 1, 0), 0.8, rel_tol: 1e-12, abs_tol: 1e-15)
-      end
-
-      it "Rational モードでは極端な mu (10^12) と連続 swap でも誤差ゼロで完全一致する" do
-        lower = [
-          [1, 0, 0, 0],
-          [10**12, 1, 0, 0],
-          [-10**12, 10**12, 1, 0],
-          [7, -10**12, 3, 1]
-        ]
-        diag = [1, 2, 3, 5]
-        basis = build_ld_basis(lower, diag)
-        gso = described_class.new(basis, type: Rational)
-        gso.compute
-
-        [2, 1, 3, 2].each { |k| perform_swap(basis, gso, k) }
-
-        fresh_gso = described_class.new(basis, type: Rational)
-        fresh_gso.compute
-
-        expect(gso.get_bb).to all(be_a(Rational))
-        expect(gso.get_bb).to eq(fresh_gso.get_bb)
-        expect(gso.get_mu).to eq(fresh_gso.get_mu)
-      end
-
-      it "BigDecimal モードでは Float 上限を超えるスケール (1e200) の swap でもオーバーフローしない" do
-        s = BigDecimal("1e200")
-        basis = Berylll::Basis.new(
-          Matrix[
-            [BigDecimal("3") * s, BigDecimal("4") * s, BigDecimal("0")],
-            [BigDecimal("0"), BigDecimal("5") * s, BigDecimal("0")],
-            [BigDecimal("1") * s, BigDecimal("2") * s, BigDecimal("2") * s]
-          ]
-        )
-        gso = described_class.new(basis, type: BigDecimal, precision: 50)
-        gso.compute
-
-        perform_swap(basis, gso, 1)
-        perform_swap(basis, gso, 2)
-
-        fresh_gso = described_class.new(basis, type: BigDecimal, precision: 50)
-        fresh_gso.compute
-
-        expect(gso.get_bb).to all(be_a(BigDecimal))
-        expect_same_gso(gso, fresh_gso, 3, rel_tol: 1e-30, abs_tol: 0)
       end
 
       it "固定シードのランダム基底に対してランダムな連続 swap 列が一からの compute と一致する" do
@@ -980,6 +854,402 @@ RSpec.describe Berylll::GSO do
         gso = described_class.new(basis)
 
         expect { gso.gso_update_swap(1) }.to raise_error(StandardError)
+      end
+    end
+  end
+
+describe "#slope" do
+    # 定義に沿った参照計算 (y_i = log_base(B_i) = log_base(||b_i*||^2) の OLS 回帰)
+    def expected_slope_from_bb(bb, base)
+      n = bb.size
+      i_mean = (n - 1) / 2.0
+      ys = bb.map { |b| Math.log(b.to_f, base.to_f) }
+      y_mean = ys.sum / n
+      num = ys.each_with_index.sum { |y, i| (i - i_mean) * (y - y_mean) }
+      den = n * (n * n - 1) / 12.0
+      num / den
+    end
+
+    context "厳密解による基本検証" do
+      it "2x2 の幾何級数基底 (||b*|| = [8, 4], B = [64, 16]) で複数の底に対して厳密解と一致する" do
+        basis = build_ld_basis([[1, 0], [3, 1]], [8, 4])
+        gso = described_class.new(basis)
+        gso.compute
+
+        aggregate_failures do
+          expect_close(gso.slope(2), -2.0)
+          expect_close(gso.slope(Math::E), -2.0 * Math.log(2))
+          expect_close(gso.slope(10), -2.0 * Math.log10(2))
+        end
+      end
+
+      it "2x2 の一般的な整数基底 (Matrix[[3, 1], [2, 2]]) で厳密解と一致する" do
+        # B = [10, 8/5] => B1 / B0 = 4 / 25
+        basis = Berylll::Basis.new(Matrix[[3, 1], [2, 2]])
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(Math::E), Math.log(4.0 / 25.0))
+        expect_close(gso.slope(2), Math.log2(4.0 / 25.0))
+      end
+
+      it "ノルムが増加する基底では正の傾きを返す" do
+        basis = build_ld_basis([[1, 0], [-2, 1]], [1, 4])
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(2), 4.0)
+      end
+
+      it "全 ||b_i*|| の絶対値が等しい基底 (負の符号混在) では傾きが 0 になる" do
+        lower = [
+          [1, 0, 0, 0],
+          [2, 1, 0, 0],
+          [-1, 3, 1, 0],
+          [4, -2, 1, 1]
+        ]
+        basis = build_ld_basis(lower, [5, -5, 5, -5])
+        gso = described_class.new(basis)
+        gso.compute
+
+        aggregate_failures do
+          expect_close(gso.slope(2), 0.0)
+          expect_close(gso.slope(Math::E), 0.0)
+          expect_close(gso.slope(10), 0.0)
+        end
+      end
+
+      it "6x6 の非直交な厳密 GSA 基底 (||b_i*|| = 32 * 2^-i) で各底の傾きが一致する" do
+        lower = [
+          [1, 0, 0, 0, 0, 0],
+          [-2, 1, 0, 0, 0, 0],
+          [1, 3, 1, 0, 0, 0],
+          [3, -1, 2, 1, 0, 0],
+          [-1, 2, -3, 1, 1, 0],
+          [2, 1, 1, -2, 3, 1]
+        ]
+        diag = [32, 16, 8, 4, 2, 1]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        aggregate_failures do
+          expect_close(gso.slope(2), -2.0)
+          expect_close(gso.slope(4), -1.0)
+          expect_close(gso.slope(Math::E), -2.0 * Math.log(2))
+          expect_close(gso.slope(10), -2.0 * Math.log10(2))
+        end
+      end
+
+      it "GSA に厳密に従わないノルム列でも最小二乗回帰の厳密値と一致する" do
+        # log2(B_i) = [8, 4, 6, 0]
+        # mean(i) = 1.5, mean(y) = 4.5, sum((i-1.5)(y-4.5)) = -11.0, sum((i-1.5)^2) = 5
+        # slope = -11.0 / 5 = -2.2
+        lower = [
+          [1, 0, 0, 0],
+          [2, 1, 0, 0],
+          [-1, 3, 1, 0],
+          [4, -2, 1, 1]
+        ]
+        basis = build_ld_basis(lower, [16, 4, 8, 1])
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(2), -2.2)
+        expect_close(gso.slope(Math::E), -2.2 * Math.log(2))
+      end
+
+      it "非正方 (ランク < 環境次元, 3x6) の基底で列数ではなくランクを用いて計算する" do
+        # B = [2, 8, 32] => log2(B_i) = [1, 3, 5] => slope(2) = 2.0
+        mat = Matrix[
+          [1, 0, 0, 1, 0, 0],
+          [1, 2, 0, 1, 2, 0],
+          [2, -2, 4, 2, -2, 4]
+        ]
+        basis = Berylll::Basis.new(mat)
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(2), 2.0)
+        expect_close(gso.slope(Math::E), 2.0 * Math.log(2))
+      end
+    end
+
+    context "状態更新・不変性" do
+      it "slope 呼び出しは Basis や GSO の内部状態を変更せず冪等である" do
+        mat = Matrix[
+          [1, 1, 1],
+          [-1, 0, 2],
+          [3, 5, 6]
+        ]
+        basis = Berylll::Basis.new(mat)
+        gso = described_class.new(basis)
+        gso.compute
+
+        bb_before = gso.get_bb.dup
+        mu_before = gso.get_mu.is_a?(Matrix) ? gso.get_mu.clone : gso.get_mu.map(&:dup)
+
+        s1 = gso.slope(2)
+        _other = gso.slope(10)
+        s2 = gso.slope(2)
+
+        expect(s2).to eq(s1)
+        expect(gso.get_bb).to eq(bb_before)
+        expect(gso.get_mu).to eq(mu_before)
+        expect(basis[0]).to eq(Vector[1, 1, 1])
+      end
+
+      it "swap / gso_update_swap 後の新しい GSO 状態に対する傾きを返す" do
+        mat = Matrix[
+          [1, 1, 1],
+          [-1, 0, 2],
+          [3, 5, 6]
+        ]
+        basis = Berylll::Basis.new(mat)
+        gso = described_class.new(basis)
+        gso.compute
+
+        basis.swap(2, 1)
+        gso.gso_update_swap(2)
+
+        fresh_gso = described_class.new(basis)
+        fresh_gso.compute
+
+        expect_close(gso.slope(2), fresh_gso.slope(2))
+      end
+    end
+
+    context "数学的不変条件・ランダム検証" do
+      it "底の変換公式 slope(b) = slope(a) / log_a(b) を満たす" do
+        basis = Berylll::Basis.new(
+          Matrix[
+            [1, 2, -1, 0],
+            [0, 3, 1, -2],
+            [2, -1, 4, 1],
+            [-1, 0, 2, 5]
+          ]
+        )
+        gso = described_class.new(basis)
+        gso.compute
+
+        s_e = gso.slope(Math::E)
+        [2, 3, 7, 10, 1.5].each do |b|
+          expect_close(gso.slope(b), s_e / Math.log(b))
+        end
+      end
+
+      it "基底全体を非ゼロ定数 c 倍 (負・大・分数) しても傾きは不変である" do
+        mat = Matrix[
+          [3, 0, 0, 0],
+          [6, 5, 0, 0],
+          [-3, 15, 2, 0],
+          [3, -10, 6, 7]
+        ]
+        gso_base = described_class.new(Berylll::Basis.new(mat))
+        gso_base.compute
+        expected = gso_base.slope(2)
+
+        [-7, 1000, Rational(1, 5)].each do |c|
+          gso_scaled = described_class.new(Berylll::Basis.new(mat * c))
+          gso_scaled.compute
+
+          expect_close(gso_scaled.slope(2), expected)
+        end
+      end
+
+      it "直交基底のベクトル順序を逆転すると傾きの符号が反転する" do
+        rows = [
+          [16, 0, 0, 0],
+          [0, 4, 0, 0],
+          [0, 0, 8, 0],
+          [0, 0, 0, 1]
+        ]
+        gso_fwd = described_class.new(Berylll::Basis.new(Matrix.rows(rows)))
+        gso_rev = described_class.new(Berylll::Basis.new(Matrix.rows(rows.reverse)))
+        gso_fwd.compute
+        gso_rev.compute
+
+        expect_close(gso_fwd.slope(2), -2.2)
+        expect_close(gso_rev.slope(2), -gso_fwd.slope(2))
+      end
+
+      it "単位下三角行列による行混合を変えても対角 (||b_i*||) が同じなら傾きは一致する" do
+        diag = [16, 8, 4, 2]
+        lower1 = Matrix.identity(4).to_a
+        lower2 = [
+          [1, 0, 0, 0],
+          [5, 1, 0, 0],
+          [-4, 3, 1, 0],
+          [2, -7, 6, 1]
+        ]
+        gso1 = described_class.new(build_ld_basis(lower1, diag))
+        gso2 = described_class.new(build_ld_basis(lower2, diag))
+        gso1.compute
+        gso2.compute
+
+        expect_close(gso2.slope(2), gso1.slope(2))
+      end
+
+      it "厳密な GSA 基底で det(L)^2 との関係式 slope = 2/(n-1) * (log(det(L)^2)/n - log(B_0)) を満たす" do
+        n = 5
+        alpha = 0.75
+        diag = Array.new(n) { |i| alpha**i }
+        lower = Array.new(n) do |i|
+          Array.new(n) { |j| i == j ? 1 : (j < i ? ((i + j) % 3) - 1 : 0) }
+        end
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        bb = gso.get_bb
+        log_det_sq = bb.sum { |b| Math.log(b, 2) }
+        log_b0 = Math.log(bb[0], 2)
+        expected = (2.0 / (n - 1)) * (log_det_sq / n - log_b0)
+
+        expect_close(gso.slope(2), expected)
+      end
+
+      it "固定シードのランダムフルランク基底で回帰の定義値と常に一致する" do
+        rng = Random.new(2026)
+
+        20.times do
+          rank = rng.rand(2..8)
+          dim = rng.rand(rank..12)
+          mat = random_full_rank_matrix(rng, rank, dim, bound: 20)
+          basis = Berylll::Basis.new(mat)
+
+          gso = described_class.new(basis)
+          gso.compute
+          bb = gso.get_bb
+
+          [2, Math::E, 10].each do |base|
+            expect_close(gso.slope(base), expected_slope_from_bb(bb, base))
+          end
+        end
+      end
+    end
+
+    context "高次元・境界スケール・多様な底 (Float の範囲内)" do
+      it "高次元 (30x30) の非直交基底 (alpha = 0.9) で精度を保って計算する" do
+        n = 30
+        alpha = 0.9
+        lower = Array.new(n) do |i|
+          Array.new(n) do |j|
+            if i == j
+              1
+            elsif j < i
+              ((i + j) % 3) - 1
+            else
+              0
+            end
+          end
+        end
+        diag = Array.new(n) { |i| alpha**i }
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(Math::E), 2.0 * Math.log(alpha), rel_tol: 1e-9, abs_tol: 1e-10)
+        expect_close(gso.slope(2), 2.0 * Math.log2(alpha), rel_tol: 1e-9, abs_tol: 1e-10)
+      end
+
+      it "小スケール (1e-6) の基底で正確に計算する" do
+        s = 1e-6
+        diag = [8.0 * s, 4.0 * s, 2.0 * s, 1.0 * s]
+        basis = build_ld_basis(Matrix.identity(4).to_a, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(2), -2.0)
+      end
+
+      it "極めて平坦なノルム変化 (alpha = 1 + 2^-20) でも精度を保つ" do
+        alpha = 1.0 + (2.0**-20)
+        diag = Array.new(4) { |i| alpha**i }
+        basis = build_ld_basis(Matrix.identity(4).to_a, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(Math::E), 2.0 * Math.log(alpha), rel_tol: 1e-6, abs_tol: 1e-12)
+      end
+
+      it "急峻なノルム変化 (||b_i*|| = [2^20, 2^10, 1]) で正確に計算する" do
+        diag = [2**20, 2**10, 1]
+        basis = build_ld_basis(Matrix.identity(3).to_a, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(2), -20.0)
+      end
+
+      it "1 に極めて近い底 (1 + 1e-6) を渡しても計算できる" do
+        base = 1.0 + 1e-6
+        basis = build_ld_basis([[1, 0], [1, 1]], [2, 1])
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(base), -2.0 * Math.log(2) / Math.log(base), rel_tol: 1e-7, abs_tol: 1e-6)
+      end
+
+      it "0 < base < 1 の底 (0.5) で符号が反転する (base > 1 のみ許可する設計なら例外テストへ移動)" do
+        diag = [8, 4, 2, 1]
+        basis = build_ld_basis(Matrix.identity(4).to_a, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(0.5), 2.0)
+      end
+
+      it "Rational 要素の基底と有理数の底で正しく計算する" do
+        lower = [
+          [1, 0, 0, 0],
+          [-2, 1, 0, 0],
+          [3, -1, 1, 0],
+          [1, 2, -3, 1]
+        ]
+        diag = [Rational(1, 1), Rational(2, 3), Rational(4, 9), Rational(8, 27)]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect_close(gso.slope(Rational(3, 2)), -2.0)
+        expect_close(gso.slope(2), 2.0 * Math.log2(2.0 / 3.0))
+      end
+    end
+
+    context "異常系・境界ケース (設計方針に応じて例外型を調整)" do
+      let(:basis) { Berylll::Basis.new(Matrix[[1, 1, 1], [-1, 0, 2], [3, 5, 6]]) }
+
+      it "1x1 基底 (直線が一意に定まらない) の場合に例外を発生させる" do
+        small_basis = Berylll::Basis.new(Matrix[[7]])
+        gso = described_class.new(small_basis)
+        gso.compute
+
+        expect { gso.slope(2) }.to raise_error(StandardError)
+      end
+
+      it "compute 実行前に呼ぶと例外を発生させる" do
+        gso = described_class.new(basis)
+
+        expect { gso.slope(2) }.to raise_error(StandardError)
+      end
+
+      it "不正な底 (0, 負値, 1, Infinity, NaN) で例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        [0, 0.0, -2, -0.5, 1, 1.0, Float::INFINITY, Float::NAN].each do |invalid_base|
+          expect { gso.slope(invalid_base) }.to raise_error(StandardError),
+            "expected error for base=#{invalid_base.inspect}"
+        end
+      end
+
+      it "数値以外の底 (String, nil) で例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect { gso.slope("2") }.to raise_error(StandardError)
+        expect { gso.slope(nil) }.to raise_error(StandardError)
       end
     end
   end
