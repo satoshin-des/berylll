@@ -9,14 +9,21 @@ A Ruby library for lattice basis reduction.
 Currently implemented:
 
 - **Lattice Basis (`Berylll::Basis`)**
+  - swap two basis vectors (`swap`)
+  - deep-insert basis vectors (`deep_insertion`)
+  - compute inner-product of two basis vectors (`inner_product`)
+  - compute squared norm of a basis vector (`squared_norm`)
 - **GSO (`Berylll::GSO`)**
   - Modified Gram-Schmidt (MGS) with re-orthogonalization
   - Incremental GSO updates for `swap` and `axpy`
   - GSA slope computation (`slope` / `gsa_slope` / `sl`)
-  - The shortest vector enumeration (`enumeration`)
+  - The shortest vector enumeration (`enumerate`)
 - **LLL Reduction (`Berylll::LLL`)**
   - Standard LLL lattice basis reduction (`reduce`)
   - Step-by-step iteration support via Ruby blocks (`each`)
+- **DeepLLL Reduction** (`Berylll::DeepLLL`)
+  - Standard DeepLLL lattice basis reduction (`reduce`)
+  - Step-by-Step iteration support via Ruby blocks (`each`)
 
 ## Installation
 
@@ -73,10 +80,41 @@ lll.reduce do |c_basis, c_gso|
 end
 ```
 
+### DeepLLL Reduction
+
+```Ruby
+require "berylll"
+
+# Initialize a lattice basis
+rows = [
+  [1, 1, 1],
+  [-1, 0, 2],
+  [3, 5, 6]
+]
+
+basis = Berylll.basis(rows)
+gso = Berylll.gso(basis)
+gso.compute
+
+deep = Berylll.deep_lll(basis, gso, 0.99)
+deep.reduce
+
+puts basis.get_basis
+```
+
+
+You can also pass a block to `reduce` or `each` to inspect intermediate states at each steps
+
+```Ruby
+deep.reduce do |c_basis, c_gso|
+  puts c_gso.slope
+end
+```
+
 ## Roadmap
 
 Planned features and improvements
-- Implement DeepLLL / PotLLL / BKZ / DeepBKZ reductions
+- Implement PotLLL / BKZ / DeepBKZ reductions and more algorithms
 - Performance optimization
 
 ## License
