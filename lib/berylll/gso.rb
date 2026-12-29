@@ -4,6 +4,13 @@ require 'matrix'
 
 module Berylll
   class GSO
+    # initialize the GSO
+    #
+    # == Arguments
+    # [Basis] The lattice basis matrix to compute GSO-informations
+    #
+    # == Exception
+    # [TypeError] Occurs if the value whose class is not Basis passed
     def initialize(basis)
       unless basis.is_a?(Basis)
         raise TypeError, "expected Basis, got #{basis}"
@@ -15,7 +22,8 @@ module Berylll
       @mu = nil
       @bb = nil
     end
-
+    
+    # Computes the GSO-information with MGS-algorithm
     def compute
       @mu = Matrix.identity(@basis.rank).map(&:to_f)
       @b_star = @basis.get_basis.map(&:to_f)
@@ -62,6 +70,13 @@ module Berylll
       end
     end
     
+    # Updates GSO-informations when swaps two basis vectors basis[k - 1] and basis[k]
+    #
+    # == Arguments
+    # [Integer] index
+    #
+    # == Exception
+    # [ArgumentError] Occurs if k or k-1 is out of range
     def gso_update_swap(k)
       unless 1 <= k and k < @n
         raise ArgumentError, "index is out of range"
@@ -83,11 +98,13 @@ module Berylll
         @mu[i, k - 1] = t + @mu[k, k - 1] * @mu[i, k]
       end
     end
-
+    
+    # Gets squared norm of GSO-vectors
     def get_bb
       @bb&.dup
     end
-
+    
+    # Gets GSO-coefficient matrix
     def get_mu
       @mu&.dup
     end
