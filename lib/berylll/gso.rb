@@ -133,6 +133,8 @@ module Berylll
 
       12.0 * (s - 0.5 * (@n + 1.0) * t) /(@n * (@n * @n - 1))
     end
+    alias gsa_slope slope
+    alias sl slope
 
     # Gets squared norm of GSO-vectors
     def get_bb
