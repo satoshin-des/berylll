@@ -17,7 +17,7 @@ module Berylll
     GSO.new(basis)
   end
 
-  def self.lll(basis, delta = 0.99)
-    LLL.new(basis, delta)
+  def self.lll(basis, gso, delta = 0.99)
+    LLL.new(basis, gso, delta)
   end
 end

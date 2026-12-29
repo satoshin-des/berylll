@@ -1,43 +1,78 @@
 # Berylll
 
-TODO: Delete this and the text below, and describe your gem
+A Ruby library for lattice basis reduction.
 
-Welcome to your new gem! In this directory, you'll find the files you need to be able to package up your Ruby library into a gem. Put your Ruby code in the file `lib/berylll`. To experiment with that code, run `bin/console` for an interactive prompt.
+> **NOTE:** This project is currently under active development. APIs and internal structures are subject to breaking changes before a stable release.
+
+## Features
+
+Currently implemented:
+
+- **Lattice Basis (`Berylll::Basis`)**
+- **GSO (`Berylll::GSO`)**
+  - Modified Gram-Schmidt (MGS) with re-orthogonalization
+  - Incremental GSO updates for `swap` and `axpy`
+  - GSA slope computation (`slope` / `gsa_slope` / `sl`)
+  - The shortest vector enumeration (`enumeration`)
+- **LLL Reduction (`Berylll::LLL`)**
+  - Standard LLL lattice basis reduction (`reduce`)
+  - Step-by-step iteration support via Ruby blocks (`each`)
 
 ## Installation
 
-TODO: Replace `UPDATE_WITH_YOUR_GEM_NAME_IMMEDIATELY_AFTER_RELEASE_TO_RUBYGEMS_ORG` with your gem name right after releasing it to RubyGems.org. Please do not do it earlier due to security reasons. Alternatively, replace this section with instructions to install your gem from git if you don't plan to release to RubyGems.org.
+This gem is not yet published on RubyGems.org. To use it from GitHub, add the under line to your application's `Gemfile`:
 
-Install the gem and add to the application's Gemfile by executing:
-
-```bash
-bundle add UPDATE_WITH_YOUR_GEM_NAME_IMMEDIATELY_AFTER_RELEASE_TO_RUBYGEMS_ORG
+```Ruby
+gem "berylll", github: "satoshin-des/berylll"
 ```
 
-If bundler is not being used to manage dependencies, install the gem by executing:
+Then execute:
 
 ```bash
-gem install UPDATE_WITH_YOUR_GEM_NAME_IMMEDIATELY_AFTER_RELEASE_TO_RUBYGEMS_ORG
+bundle install
+```
+
+Or clone this repository to local
+
+```bash
+$ git clone https://github.com/satoshin-des/berylll
+$ cd berylll
+$ bin/setup
 ```
 
 ## Usage
 
-TODO: Write usage instructions here
+### LLL Reduction
 
-## Development
+```Ruby
+require "berylll"
 
-After checking out the repo, run `bin/setup` to install dependencies. Then, run `rake spec` to run the tests. You can also run `bin/console` for an interactive prompt that will allow you to experiment.
+# Initialize a lattice basis
+rows = [
+  [1, 1, 1],
+  [-1, 0, 2],
+  [3, 5, 6]
+]
 
-To install this gem onto your local machine, run `bundle exec rake install`. To release a new version, update the version number in `version.rb`, and then run `bundle exec rake release`, which will create a git tag for the version, push git commits and the created tag, and push the `.gem` file to [rubygems.org](https://rubygems.org).
+basis = Berylll.basis(rows)
+gso = Berylll.gso(basis)
+gso.compute
 
-## Contributing
+lll = Berylll::LLL.new(basis, gso)
+lll.reduce
 
-Bug reports and pull requests are welcome on GitHub at https://github.com/[USERNAME]/berylll. This project is intended to be a safe, welcoming space for collaboration, and contributors are expected to adhere to the [code of conduct](https://github.com/[USERNAME]/berylll/blob/master/CODE_OF_CONDUCT.md).
+puts basis.get_basis
+```
+
+
+You can also pass a block to `reduce` or `each` to inspect intermediate states at each steps
+
+```Ruby
+lll.reduce do |c_basis, c_gso|
+  puts c_gso.slope
+end
+```
 
 ## License
 
-The gem is available as open source under the terms of the [MIT License](https://opensource.org/licenses/MIT).
-
-## Code of Conduct
-
-Everyone interacting in the Berylll project's codebases, issue trackers, chat rooms and mailing lists is expected to follow the [code of conduct](https://github.com/[USERNAME]/berylll/blob/master/CODE_OF_CONDUCT.md).
+This gem is available as open source under the MIT license.
