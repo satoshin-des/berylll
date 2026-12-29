@@ -98,6 +98,70 @@ module Berylll
         @mu[i, k - 1] = t + @mu[k, k - 1] * @mu[i, k]
       end
     end
+    
+    def gso_update_deep_insertion(i, k)
+      unless i.is_a?(Integer)
+        raise TypeError, "expected Integer, got #{i.class}"
+      end
+
+      unless k.is_a?(Integer)
+        raise TypeError, "expected Integer, got #{k.class}"
+      end
+
+      unless ((0 <= i and i < @n) and (0 <= k and k < @n)) and (k >= i)
+        raise ArgumentError, "index is out of range"
+      end
+
+      if k == i
+        raise StandardError, "index is invalid"
+      end
+
+      p = Array.new(@n, 0.0)
+      d = Array.new(@n, 0.0)
+      s = Array.new(@n, 0.0)
+
+      p[k] = @bb[k]
+      d[k] = @bb[k]
+      (k - 1).downto(i) do |j|
+        p[j] = @mu[k, j] * @bb[j]
+        d[j] = d[j + 1] + @mu[k, j] * p[j]
+      end
+
+      k.downto(i + 1) do |j|
+        tmp = @mu[k, j - 1] / d[j]
+        (@n - 1).downto(k + 1) do |l|
+          s[l] += @mu[l, j] * p[j]
+          @mu[l, j] = @mu[l, j - 1] - tmp * s[l]
+        end
+        k.downto(j + 1) do |l|
+          s[l] += @mu[l - 1, j] * p[j]
+          @mu[l, j] = @mu[l - 1, j - 1] - tmp * s[l]
+        end
+      end
+
+      tmp = 1.0 / d[i]
+
+      (@n - 1).downto(k + 1) do |l|
+        @mu[l, i] = tmp * (s[l] + @mu[l, i] * p[i])
+      end
+      k.downto(i + 2) do |l|
+        @mu[l, i] = tmp * (s[l] + @mu[l - 1, i] * p[i])
+      end
+
+      @mu[i + 1, i] = tmp * p[i]
+      for j in 0..(i - 1) do
+        eps = @mu[k, j]
+        k.downto(i + 1) do |l|
+          @mu[l, j] = @mu[l - 1, j]
+        end
+        @mu[i, j] = eps
+      end
+
+      k.downto(i + 1) do |j|
+        @bb[j] = d[j] * @bb[j - 1] / d[j - 1]
+      end
+      @bb[i] = d[i]
+    end
 
     def gso_update_axpy(q, j, i)
       for k in 0..j do

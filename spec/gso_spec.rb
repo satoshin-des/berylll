@@ -1749,4 +1749,440 @@ describe "#slope" do
       end
     end
   end
+
+  describe "#gso_update_deep_insertion" do
+    # gso_update_deep_insertion(i, k) 内部で @basis.deep_insertion(i, k) を呼ぶ設計なら
+    # basis.deep_insertion の行を削除してください
+    def perform_deep_insertion(basis, gso, i, k)
+      basis.deep_insertion(i, k)
+      gso.gso_update_deep_insertion(i, k)
+    end
+
+    def expect_same_gso(actual_gso, expected_gso, rank, rel_tol: 1e-10, abs_tol: 1e-12)
+      actual_bb = actual_gso.get_bb
+      expected_bb = expected_gso.get_bb
+      actual_mu = actual_gso.get_mu
+      expected_mu = expected_gso.get_mu
+
+      rank.times do |r|
+        expect_close(actual_bb[r], expected_bb[r], rel_tol: rel_tol, abs_tol: abs_tol)
+        rank.times do |c|
+          expect_close(
+            mu_at(actual_mu, r, c),
+            mu_at(expected_mu, r, c),
+            rel_tol: rel_tol,
+            abs_tol: abs_tol
+          )
+        end
+      end
+    end
+
+    context "厳密解による基本検証" do
+      it "2x2 基底で隣接挿入 (0, 1) が厳密解 (swap と同一) に一致する" do
+        # 前: b0 = (3, 1), b1 = (2, 2) => B = [10, 8/5], mu_{1,0} = 4/5
+        # 後: b0 = (2, 2), b1 = (3, 1) => B = [8, 2],    mu_{1,0} = 1
+        basis = Berylll::Basis.new(Matrix[[3, 1], [2, 2]])
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_deep_insertion(basis, gso, 0, 1)
+
+        bb = gso.get_bb
+        mu = gso.get_mu
+
+        aggregate_failures do
+          expect_close(bb[0], 8)
+          expect_close(bb[1], 2)
+          expect_close(mu_at(mu, 0, 0), 1)
+          expect_close(mu_at(mu, 0, 1), 0)
+          expect_close(mu_at(mu, 1, 0), 1)
+          expect_close(mu_at(mu, 1, 1), 1)
+        end
+      end
+
+      it "3x3 整数基底で先頭への非隣接挿入 (0, 2) が厳密解と一致する" do
+        # 前: [[1,1,1], [-1,0,2], [3,5,6]] (det = -3)
+        # 後: [[3,5,6], [1,1,1], [-1,0,2]]
+        # 厳密解: B = [70, 1/5, 9/14], mu_{1,0} = 1/5, mu_{2,0} = 9/70, mu_{2,1} = -4
+        basis = Berylll::Basis.new(
+          Matrix[
+            [1, 1, 1],
+            [-1, 0, 2],
+            [3, 5, 6]
+          ]
+        )
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_deep_insertion(basis, gso, 0, 2)
+
+        bb = gso.get_bb
+        mu = gso.get_mu
+
+        aggregate_failures do
+          expect_close(bb[0], 70)
+          expect_close(bb[1], Rational(1, 5))
+          expect_close(bb[2], Rational(9, 14))
+          expect_close(mu_at(mu, 1, 0), Rational(1, 5))
+          expect_close(mu_at(mu, 2, 0), Rational(9, 70))
+          expect_close(mu_at(mu, 2, 1), -4)
+        end
+        verify_gram_reconstruction(basis, bb, mu, 3)
+      end
+
+      it "5x5 基底の中間区間 (1, 3) で c < i と r > k の更新を含む全要素が厳密解と一致する" do
+        lower = [
+          [1, 0, 0, 0, 0],
+          [2, 1, 0, 0, 0],
+          [-1, 1, 1, 0, 0],
+          [3, 2, -1, 1, 0],
+          [4, -1, 2, 3, 1]
+        ]
+        diag = [1, 1, 1, 1, 1]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_deep_insertion(basis, gso, 1, 3)
+
+        bb = gso.get_bb
+        mu = gso.get_mu
+
+        aggregate_failures do
+          expect_close(bb[0], 1)
+          expect_close(bb[1], 6)
+          expect_close(bb[2], Rational(1, 3))
+          expect_close(bb[3], Rational(1, 2))
+          expect_close(bb[4], 1)
+
+          # c < i (col 0): 行 1..3 が巡回シフトし、行 4 は不変
+          expect_close(mu_at(mu, 1, 0), 3)
+          expect_close(mu_at(mu, 2, 0), 2)
+          expect_close(mu_at(mu, 3, 0), -1)
+          expect_close(mu_at(mu, 4, 0), 4)
+
+          # 挿入区間 [1..3] 内部
+          expect_close(mu_at(mu, 2, 1), Rational(1, 3))
+          expect_close(mu_at(mu, 3, 1), Rational(1, 6))
+          expect_close(mu_at(mu, 3, 2), 2)
+
+          # r > k (row 4) の列 1..3
+          expect_close(mu_at(mu, 4, 1), Rational(-1, 6))
+          expect_close(mu_at(mu, 4, 2), -2)
+          expect_close(mu_at(mu, 4, 3), 5)
+        end
+        verify_gram_reconstruction(basis, bb, mu, 5)
+      end
+
+      it "区間内の mu_{k, j} がすべて 0 (直交) のとき B と該当列が単純にシフトされる" do
+        lower = [
+          [1, 0, 0, 0, 0],
+          [2, 1, 0, 0, 0],
+          [-1, 3, 1, 0, 0],
+          [5, 0, 0, 1, 0],
+          [1, -2, 4, -3, 1]
+        ]
+        diag = [1, 2, 3, 5, 1]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_deep_insertion(basis, gso, 1, 3)
+
+        bb = gso.get_bb
+        mu = gso.get_mu
+
+        aggregate_failures do
+          expect_close(bb[0], 1)
+          expect_close(bb[1], 25)
+          expect_close(bb[2], 4)
+          expect_close(bb[3], 9)
+          expect_close(bb[4], 1)
+
+          expect_close(mu_at(mu, 1, 0), 5)
+          expect_close(mu_at(mu, 2, 0), 2)
+          expect_close(mu_at(mu, 3, 0), -1)
+          expect_close(mu_at(mu, 2, 1), 0)
+          expect_close(mu_at(mu, 3, 1), 0)
+          expect_close(mu_at(mu, 3, 2), 3)
+          expect_close(mu_at(mu, 4, 0), 1)
+          expect_close(mu_at(mu, 4, 1), -3)
+          expect_close(mu_at(mu, 4, 2), -2)
+          expect_close(mu_at(mu, 4, 3), 4)
+        end
+        verify_gram_reconstruction(basis, bb, mu, 5)
+      end
+    end
+
+    context "全ペア網羅・swap 等価性・不変条件" do
+      let(:mat5) do
+        Matrix[
+          [1, 2, -1, 0, 3],
+          [0, 1, 4, -2, 1],
+          [3, -1, 2, 5, 0],
+          [-2, 3, 1, 1, 4],
+          [2, 0, -3, 4, -1]
+        ]
+      end
+
+      it "すべての有効な (i, k) ペア (0 <= i < k < n) で一から compute した結果と一致する" do
+        n = mat5.row_count
+        (0...n).each do |i|
+          ((i + 1)...n).each do |k|
+            basis = Berylll::Basis.new(mat5)
+            gso = described_class.new(basis)
+            gso.compute
+
+            perform_deep_insertion(basis, gso, i, k)
+
+            fresh_gso = described_class.new(basis)
+            fresh_gso.compute
+
+            expect_same_gso(gso, fresh_gso, n)
+            verify_gram_reconstruction(basis, gso.get_bb, gso.get_mu, n)
+          end
+        end
+      end
+
+      it "隣接 swap (gso_update_swap) を k から i + 1 まで連続適用した結果と一致する" do
+        basis_deep = Berylll::Basis.new(mat5)
+        gso_deep = described_class.new(basis_deep)
+        gso_deep.compute
+        perform_deep_insertion(basis_deep, gso_deep, 1, 4)
+
+        basis_swap = Berylll::Basis.new(mat5)
+        gso_swap = described_class.new(basis_swap)
+        gso_swap.compute
+        4.downto(2) do |idx|
+          basis_swap.swap(idx, idx - 1)
+          gso_swap.gso_update_swap(idx)
+        end
+
+        expect_same_gso(gso_deep, gso_swap, mat5.row_count, rel_tol: 1e-9, abs_tol: 1e-10)
+      end
+
+      it "同じ (i, k) を (k - i + 1) 回連続適用すると元の B と mu に戻る (巡回性)" do
+        basis = Berylll::Basis.new(mat5)
+        gso = described_class.new(basis)
+        gso.compute
+
+        orig_bb = gso.get_bb.dup
+        orig_mu = gso.get_mu.is_a?(Matrix) ? gso.get_mu.clone : gso.get_mu.map(&:dup)
+
+        i = 1
+        k = 4
+        (k - i + 1).times { perform_deep_insertion(basis, gso, i, k) }
+
+        mat5.row_count.times do |r|
+          expect_close(gso.get_bb[r], orig_bb[r], rel_tol: 1e-9, abs_tol: 1e-10)
+          mat5.row_count.times do |c|
+            expect_close(mu_at(gso.get_mu, r, c), mu_at(orig_mu, r, c), rel_tol: 1e-9, abs_tol: 1e-10)
+          end
+        end
+      end
+
+      it "区間外の無関係な領域 (B_j for j < i / j > k, 該当外の mu) を変更せず部分体積を保存する" do
+        basis = Berylll::Basis.new(mat5)
+        gso = described_class.new(basis)
+        gso.compute
+
+        before_bb = gso.get_bb.dup
+        before_mu = gso.get_mu.is_a?(Matrix) ? gso.get_mu.clone : gso.get_mu.map(&:dup)
+
+        i = 1
+        k = 3
+        sub_vol_before = (i..k).reduce(1.0) { |acc, idx| acc * before_bb[idx] }
+
+        perform_deep_insertion(basis, gso, i, k)
+
+        after_bb = gso.get_bb
+        after_mu = gso.get_mu
+        sub_vol_after = (i..k).reduce(1.0) { |acc, idx| acc * after_bb[idx] }
+
+        expect(after_bb[0]).to eq(before_bb[0])
+        expect(after_bb[4]).to eq(before_bb[4])
+        expect(mu_at(after_mu, 4, 0)).to eq(mu_at(before_mu, 4, 0))
+        expect_close(sub_vol_after, sub_vol_before, rel_tol: 1e-9, abs_tol: 1e-10)
+      end
+
+      it "非正方 (ランク < 環境次元, 4x7) の基底でも正しく更新する" do
+        mat = Matrix[
+          [1, 0, 2, -1, 3, 0, 1],
+          [2, 3, -1, 0, 1, 4, -2],
+          [-1, 2, 4, 2, 0, -3, 1],
+          [3, -2, 1, 5, -1, 2, 0]
+        ]
+        basis = Berylll::Basis.new(mat)
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_deep_insertion(basis, gso, 0, 3)
+        perform_deep_insertion(basis, gso, 1, 3)
+
+        fresh_gso = described_class.new(basis)
+        fresh_gso.compute
+
+        expect_same_gso(gso, fresh_gso, 4)
+        verify_gram_reconstruction(basis, gso.get_bb, gso.get_mu, 4)
+      end
+
+      it "高次元 (30x30) での複数回 deep_insertion が再計算結果と一致する" do
+        n = 30
+        lower = Array.new(n) do |r|
+          Array.new(n) do |c|
+            if r == c
+              1
+            elsif c < r
+              ((r * 5 + c * 3) % 5) - 2
+            else
+              0
+            end
+          end
+        end
+        diag = Array.new(n) { |r| (r.even? ? 1 : -1) * ((r % 7) + 1) }
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        [[0, 29], [5, 20], [10, 11], [2, 15], [0, 8]].each do |i, k|
+          perform_deep_insertion(basis, gso, i, k)
+        end
+
+        fresh_gso = described_class.new(basis)
+        fresh_gso.compute
+
+        expect_same_gso(gso, fresh_gso, n, rel_tol: 1e-7, abs_tol: 1e-8)
+      end
+    end
+
+    context "大きい mu・多様な数値型・ランダム連続 deep_insertion" do
+      it "mu が大きいケース (10^3) でも再計算結果と一致する" do
+        lower = [
+          [1, 0, 0, 0],
+          [10**3, 1, 0, 0],
+          [-10**3, 10**3, 1, 0],
+          [500, -10**3, 10**3, 1]
+        ]
+        diag = [1, 1, 1, 1]
+        basis = build_ld_basis(lower, diag)
+        gso = described_class.new(basis)
+        gso.compute
+
+        perform_deep_insertion(basis, gso, 0, 3)
+
+        fresh_gso = described_class.new(basis)
+        fresh_gso.compute
+
+        expect_same_gso(gso, fresh_gso, 4, rel_tol: 1e-5, abs_tol: 1e-7)
+      end
+
+      it "Float / Rational 要素の基底でも再計算結果と一致する" do
+        mat_f = Matrix[
+          [1.5, -0.5, 2.25],
+          [0.25, 2.0, -1.5],
+          [-1.0, 0.75, 3.0]
+        ]
+        basis_f = Berylll::Basis.new(mat_f)
+        gso_f = described_class.new(basis_f)
+        gso_f.compute
+        perform_deep_insertion(basis_f, gso_f, 0, 2)
+
+        fresh_f = described_class.new(basis_f)
+        fresh_f.compute
+        expect_same_gso(gso_f, fresh_f, 3)
+
+        mat_r = Matrix[
+          [Rational(1, 2), Rational(1, 3), Rational(1, 5)],
+          [Rational(2, 3), Rational(-1, 4), Rational(3, 7)],
+          [Rational(-1, 5), Rational(3, 2), Rational(1, 2)]
+        ]
+        basis_r = Berylll::Basis.new(mat_r)
+        gso_r = described_class.new(basis_r)
+        gso_r.compute
+        perform_deep_insertion(basis_r, gso_r, 0, 2)
+
+        fresh_r = described_class.new(basis_r)
+        fresh_r.compute
+        expect_same_gso(gso_r, fresh_r, 3)
+      end
+
+      it "固定シードのランダム基底に対してランダムな連続 deep_insertion 列が一からの compute と一致する" do
+        rng = Random.new(2026)
+
+        15.times do
+          rank = rng.rand(2..7)
+          dim = rng.rand(rank..10)
+          mat = random_full_rank_matrix(rng, rank, dim, bound: 15)
+          basis = Berylll::Basis.new(mat)
+
+          gso = described_class.new(basis)
+          gso.compute
+          vol_sq_initial = gso.get_bb.reduce(1, :*)
+
+          10.times do
+            i = rng.rand(0...(rank - 1))
+            k = rng.rand((i + 1)...rank)
+            perform_deep_insertion(basis, gso, i, k)
+          end
+
+          fresh_gso = described_class.new(basis)
+          fresh_gso.compute
+
+          expect_same_gso(gso, fresh_gso, rank, rel_tol: 1e-7, abs_tol: 1e-7)
+          expect_close(gso.get_bb.reduce(1, :*), vol_sq_initial, rel_tol: 1e-7, abs_tol: 1e-7)
+          verify_gram_reconstruction(basis, gso.get_bb, gso.get_mu, rank, rel_tol: 1e-7, abs_tol: 1e-7)
+        end
+      end
+    end
+
+    context "異常系 (設計方針に応じて例外型を調整)" do
+      let(:basis) { Berylll::Basis.new(Matrix[[1, 2, 0], [0, 1, 3], [2, 0, 1]]) }
+
+      it "範囲外・逆転インデックスで例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect { gso.gso_update_deep_insertion(-1, 2) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(0, -1) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(0, 3) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(3, 4) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(2, 0) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(2, 1) }.to raise_error(StandardError)
+      end
+
+      it "i == k のとき例外を発生させる (no-op 許可設計なら状態不変テストへ変更)" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect { gso.gso_update_deep_insertion(1, 1) }.to raise_error(StandardError)
+      end
+
+      it "1x1 基底では有効な deep_insertion が存在せず例外を発生させる" do
+        small_basis = Berylll::Basis.new(Matrix[[7]])
+        gso = described_class.new(small_basis)
+        gso.compute
+
+        expect { gso.gso_update_deep_insertion(0, 0) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(0, 1) }.to raise_error(StandardError)
+      end
+
+      it "非整数インデックスで例外を発生させる" do
+        gso = described_class.new(basis)
+        gso.compute
+
+        expect { gso.gso_update_deep_insertion("0", 2) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(0, "2") }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(nil, 2) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(0, nil) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(0.5, 2) }.to raise_error(StandardError)
+        expect { gso.gso_update_deep_insertion(0, 1.5) }.to raise_error(StandardError)
+      end
+
+      it "compute 実行前に呼ぶと例外を発生させる" do
+        gso = described_class.new(basis)
+
+        expect { gso.gso_update_deep_insertion(0, 2) }.to raise_error(StandardError)
+      end
+    end
+  end
 end
