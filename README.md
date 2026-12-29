@@ -73,6 +73,12 @@ lll.reduce do |c_basis, c_gso|
 end
 ```
 
+## Roadmap
+
+Planned features and improvements
+- Implement DeepLLL / PotLLL / BKZ / DeepBKZ reductions
+- Performance optimization
+
 ## License
 
 This gem is available as open source under the MIT license.
