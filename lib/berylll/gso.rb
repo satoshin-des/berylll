@@ -99,6 +99,17 @@ module Berylll
       end
     end
     
+    # Computes GSA-slope with base
+    #
+    # == Arguments
+    # [Numeric] base of logarithm
+    #
+    # == Returns
+    # [Float] GSA-slope of the basis
+    #
+    # == Exception
+    # [TypeError] Occurs if the value whose class is not Numeric passed
+    # [ArgumentError] Occurs if the value that does not satisfy the condition of base of logarithm, Infinity, or NaN passed, or lattice rank is 1
     def slope(bas = Math.E)
       unless bas.is_a?(Numeric)
         raise TypeError, "Numeric expected, got #{bas.class}"
