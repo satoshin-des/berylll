@@ -1,3 +1,5 @@
+# Only the tester are written by AI
+
 # frozen_string_literal: true
 
 require "bigdecimal" # Ruby 3.4 以降では Gemfile に gem "bigdecimal" が必要

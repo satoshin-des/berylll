@@ -1,3 +1,5 @@
+# Only the tester are written by AI
+
 # frozen_string_literal: true
 
 require "matrix"
