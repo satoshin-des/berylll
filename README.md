@@ -18,6 +18,9 @@ Currently implemented:
   - Incremental GSO updates for `swap` and `axpy`
   - GSA slope computation (`slope` / `gsa_slope` / `sl`)
   - The shortest vector enumeration (`enumerate`)
+- **Lagrange Reduction (`Berylll::Lagrange`)**
+  - Standard Lagrange lattice basis reduction (`reduce`)
+  - Step-by-step iteration support via Ruby blocks (`each`)
 - **LLL Reduction (`Berylll::LLL`)**
   - Standard LLL lattice basis reduction (`reduce`)
   - Step-by-step iteration support via Ruby blocks (`each`)
